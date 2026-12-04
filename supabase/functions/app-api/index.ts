@@ -429,6 +429,10 @@ async function handle(req:Request,body:any){
   if(action==='revoke-other-devices'){
     await patch(`app_sessions?account_id=eq.${accountId}&id=neq.${identity.session.id}`,{revoked:true},false); return json({ok:true});
   }
+  if(action==='sync-meta'){
+    const rows=await select(`app_states?select=revision,updated_at&account_id=eq.${accountId}&limit=1`),row=rows[0]||null;
+    return json({accountId,username,exists:!!row,revision:Number(row?.revision||0),updatedAt:row?.updated_at||null});
+  }
   if(action==='sync-pull'){
     const rows=await select(`app_states?select=state,revision,updated_at&account_id=eq.${accountId}&limit=1`),row=rows[0]||null;
     return json({accountId,username,state:row?.state||null,revision:Number(row?.revision||0),updatedAt:row?.updated_at||null});
@@ -437,19 +441,24 @@ async function handle(req:Request,body:any){
     const expected=Math.max(0,Number(body.expectedRevision)||0); const state=body.state;
     if(!state||typeof state!=='object'||Array.isArray(state)) return json({error:'Geçersiz uygulama verisi.'},400);
     const serialized=JSON.stringify(state); if(serialized.length>5_000_000) return json({error:'Bulut verisi 5 MB sınırını aşıyor.'},413);
-    const current=(await select(`app_states?select=state,revision,updated_at&account_id=eq.${accountId}&limit=1`))[0]||null;
-    const currentRevision=Number(current?.revision||0);
-    if(currentRevision!==expected) return json({error:'Bulut verisi başka bir cihazda değişmiş.',state:current?.state||null,revision:currentRevision,updatedAt:current?.updated_at||null},409);
-    const next=currentRevision+1;
-    if(current){
-      const rows=await patch(`app_states?account_id=eq.${accountId}&revision=eq.${currentRevision}`,{state,revision:next,updated_at:nowIso()});
-      if(!rows.length){ const fresh=(await select(`app_states?select=state,revision,updated_at&account_id=eq.${accountId}&limit=1`))[0]; return json({error:'Bulut verisi başka bir cihazda değişmiş.',state:fresh?.state||null,revision:Number(fresh?.revision||0),updatedAt:fresh?.updated_at||null},409); }
-      return json({revision:Number(rows[0].revision),updatedAt:rows[0].updated_at});
+    const next=expected+1;
+
+    if(expected>0){
+      const rows=await patch(`app_states?account_id=eq.${accountId}&revision=eq.${expected}`,{state,revision:next,updated_at:nowIso()});
+      if(rows.length) return json({revision:Number(rows[0].revision),updatedAt:rows[0].updated_at});
+
+      // Conflict is the exceptional path. Fetch the full state only now so the
+      // client can merge safely; normal pushes never download the existing state.
+      const fresh=(await select(`app_states?select=state,revision,updated_at&account_id=eq.${accountId}&limit=1`))[0]||null;
+      return json({error:'Bulut verisi başka bir cihazda değişmiş.',state:fresh?.state||null,revision:Number(fresh?.revision||0),updatedAt:fresh?.updated_at||null},409);
     }
+
     try{
-      const rows=await insert('app_states',{account_id:accountId,state,revision:1,updated_at:nowIso()}); return json({revision:Number(rows[0].revision),updatedAt:rows[0].updated_at});
+      const rows=await insert('app_states',{account_id:accountId,state,revision:1,updated_at:nowIso()});
+      return json({revision:Number(rows[0].revision),updatedAt:rows[0].updated_at});
     }catch(error){
-      const fresh=(await select(`app_states?select=state,revision,updated_at&account_id=eq.${accountId}&limit=1`))[0]; return json({error:'Bulut verisi başka bir cihazda oluşturulmuş.',state:fresh?.state||null,revision:Number(fresh?.revision||0),updatedAt:fresh?.updated_at||null},409);
+      const fresh=(await select(`app_states?select=state,revision,updated_at&account_id=eq.${accountId}&limit=1`))[0]||null;
+      return json({error:'Bulut verisi başka bir cihazda oluşturulmuş.',state:fresh?.state||null,revision:Number(fresh?.revision||0),updatedAt:fresh?.updated_at||null},409);
     }
   }
   return json({error:'Bilinmeyen işlem.'},400);
