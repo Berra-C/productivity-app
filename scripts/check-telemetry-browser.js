@@ -370,6 +370,7 @@ function browserStubs(){
           return {ok:true,status:200,json:async()=>({accepted:(body.events||[]).length})};
         }
         if(body.action==='me') return {ok:true,status:200,json:async()=>({accountId:'account-1',username:'TEST-0001'})};
+        if(body.action==='sync-meta') return {ok:true,status:200,json:async()=>({accountId:'account-1',username:'TEST-0001',exists:false,revision:0,updatedAt:null})};
         if(body.action==='sync-pull') return {ok:true,status:200,json:async()=>({accountId:'account-1',username:'TEST-0001',state:null,revision:0,updatedAt:null})};
         if(body.action==='sync-push') return {ok:true,status:200,json:async()=>({revision:1,updatedAt:new Date().toISOString()})};
         if(body.action==='list-devices') return {ok:true,status:200,json:async()=>({devices:[]})};
