@@ -3,7 +3,7 @@
 
   const cfg=window.CLOUD_CONFIG||{};
   const SyncControllerFactory=window.ProductivitySyncController;
-  const APP_VERSION='v96';
+  const APP_VERSION='v97';
   const TELEMETRY_OPT_OUT='test_product_analytics_optout';
   const LS={
     token:'test_cloud_session',
@@ -134,9 +134,10 @@
     if(suppressDirty || !getToken()) return;
     localStorage.setItem(LS.dirty,'1');
     setStatus('pending','Değişiklikler bekliyor');
-    clearTimeout(syncTimer); syncTimer=setTimeout(()=>syncNow({silent:true}),1400);
+    clearTimeout(syncTimer); syncTimer=setTimeout(()=>syncNow({silent:true}),180000);
   }
 
+  async function meta(){ return api('sync-meta',{sessionToken:getToken(),deviceName:deviceName()}); }
   async function pull(){ return api('sync-pull',{sessionToken:getToken(),deviceName:deviceName()}); }
   async function push(state,expectedRevision){
     return api('sync-push',{sessionToken:getToken(),deviceName:deviceName(),expectedRevision,state});
@@ -166,6 +167,7 @@
 
     try{
       const controller=SyncControllerFactory.create({
+        meta,
         pull,
         push,
         exportState:()=>b.exportState(),
@@ -362,7 +364,13 @@
   }
 
   async function logout(){
-    try{ if(getToken()) await api('logout',{sessionToken:getToken()}); }catch(error){}
+    try{
+      if(getToken() && localStorage.getItem(LS.dirty)==='1'){
+        clearTimeout(syncTimer);
+        await syncNow({silent:true});
+      }
+      if(getToken()) await api('logout',{sessionToken:getToken()});
+    }catch(error){}
     clearAuth(); updateUI(); $('cloudDevices').innerHTML=''; toast('Bu cihazdaki oturum kapatıldı.');
   }
   async function loadDevices(){
@@ -459,12 +467,31 @@
     }
   }
 
-  window.addEventListener('app:telemetry',event=>enqueueTelemetry(event.detail));
+  window.addEventListener('app:telemetry',event=>{
+    enqueueTelemetry(event.detail);
+    if(event.detail?.name==='focus_completed'){
+      setTimeout(()=>{
+        if(getToken() && localStorage.getItem(LS.dirty)==='1'){
+          clearTimeout(syncTimer);
+          syncNow({silent:true});
+        }
+      },0);
+    }
+  });
   window.addEventListener('app:data-saved',markDirty);
-  window.addEventListener('online',()=>{ if(getToken()) syncNow({silent:true}); });
+  window.addEventListener('online',()=>{
+    if(getToken() && localStorage.getItem(LS.dirty)==='1') syncNow({silent:true});
+  });
   document.addEventListener('visibilitychange',()=>{
-    if(document.visibilityState==='visible'&&getToken()) syncNow({silent:true});
-    if(document.visibilityState==='hidden') flushTelemetry();
+    if(document.visibilityState==='hidden'){
+      clearTimeout(syncTimer);
+      if(getToken() && localStorage.getItem(LS.dirty)==='1') syncNow({silent:true});
+      flushTelemetry();
+    }
+  });
+  window.addEventListener('pagehide',()=>{
+    clearTimeout(syncTimer);
+    if(getToken() && localStorage.getItem(LS.dirty)==='1') syncNow({silent:true});
   });
   let resumed=false;
   const start=()=>{ if(resumed) return; resumed=true; resume(); };
