@@ -29,6 +29,7 @@
 
     let lastSemanticSnapshot=null;
     let lastSaveAt=0;
+    let queuedSemantic=null;
 
     function acceptCurrentState(){
       const state=getState();
@@ -48,7 +49,7 @@
       if(
         !options.force &&
         lastSemanticSnapshot!==null &&
-        semantic===lastSemanticSnapshot
+        semantic===lastSemanticSnapshot && !queuedSemantic
       ){
         return {
           ok:true,
@@ -56,6 +57,8 @@
           meta:state.storageMeta || null
         };
       }
+
+      if(!options.force && queuedSemantic===semantic) return {ok:true,pending:true,skipped:true,meta:state.storageMeta||null};
 
       const previousMeta=state.storageMeta
         ? {...state.storageMeta}
@@ -91,21 +94,24 @@
         };
       }
 
-      lastSemanticSnapshot=semantic;
-      lastSaveAt=timestamp;
-
-      const detail={
-        revision:Number(state.storageMeta?.revision)||0,
-        updatedAt:Number(state.storageMeta?.updatedAt)||timestamp
+      const detail={revision:Number(state.storageMeta?.revision)||0,updatedAt:Number(state.storageMeta?.updatedAt)||timestamp};
+      const meta={...state.storageMeta};
+      const acknowledge=()=>{
+        lastSemanticSnapshot=semantic; lastSaveAt=timestamp;
+        if(!options.suppressCloud) onSaved(detail);
       };
-
-      if(!options.suppressCloud) onSaved(detail);
-
-      return {
-        ok:true,
-        skipped:false,
-        meta:{...state.storageMeta}
-      };
+      if(persistence.isAsync){
+        queuedSemantic=semantic;
+        const completion=persistence.flush().then(ok=>{
+          if(queuedSemantic===semantic) queuedSemantic=null;
+          if(ok) acknowledge();
+          else lastSemanticSnapshot=null;
+          return ok;
+        },()=>{queuedSemantic=null;lastSemanticSnapshot=null;return false;});
+        return {ok:true,pending:true,completion,skipped:false,meta};
+      }
+      acknowledge();
+      return {ok:true,pending:false,skipped:false,meta};
     }
 
     function getLastSaveAt(){
@@ -118,6 +124,7 @@
 
     return Object.freeze({
       save,
+      invalidateBaseline:()=>{lastSemanticSnapshot=null;},
       acceptCurrentState,
       getLastSaveAt,
       hasBaseline
