@@ -3,24 +3,33 @@
 
   const cfg=window.CLOUD_CONFIG||{};
   const SyncControllerFactory=window.ProductivitySyncController;
-  const APP_VERSION='v97';
+  const APP_VERSION='v98.2';
   const TELEMETRY_OPT_OUT='test_product_analytics_optout';
+  const scope=window.__APP_CLOUD_BRIDGE__?.scope||'guest';
+  const scopeKey=key=>key+':'+scope;
   const LS={
     token:'test_cloud_session',
     username:'test_cloud_username',
-    baseRevision:'test_cloud_base_revision',
+    baseRevision:scopeKey('test_cloud_base_revision'),
     accountId:'test_cloud_account_id',
-    dirty:'test_cloud_dirty',
-    lastSync:'test_cloud_last_sync'
+    dirty:scopeKey('test_cloud_dirty'),
+    lastSync:scopeKey('test_cloud_last_sync')
   };
   let syncTimer=null;
   let syncing=false;
+  let dirtyGeneration=0;
+  let pendingDirty=false;
+  const ackKey=scopeKey('test_cloud_ack_local_revision');
+  let retryDelay=180000;
   let suppressDirty=false;
   let account=null;
   let telemetrySending=false;
   let telemetryFlushTimer=null;
   let pageOpenTracked=false;
-  const telemetryQueue=[];
+  const telemetryKey=scopeKey('test_product_telemetry_pending');
+  let telemetryQueue=[];
+  try{const saved=JSON.parse(localStorage.getItem(telemetryKey)||'[]');if(Array.isArray(saved)) telemetryQueue=saved.slice(0,500);}catch{}
+  function persistTelemetry(){try{localStorage.setItem(telemetryKey,JSON.stringify(telemetryQueue));}catch{}}
 
   const $=id=>document.getElementById(id);
   const configured=()=>/^https:\/\/.+/.test(String(cfg.supabaseUrl||'')) && String(cfg.anonKey||'').length>20;
@@ -28,12 +37,13 @@
   const escapeHtml=value=>String(value??'').replace(/[&<>'"]/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}[ch]));
   const clone=value=>JSON.parse(JSON.stringify(value));
 
-  function getToken(){ return localStorage.getItem(LS.token)||sessionStorage.getItem(LS.token)||''; }
+  function getToken(){ return sessionStorage.getItem(LS.token)||localStorage.getItem(LS.token)||''; }
   function telemetryEnabled(){ return localStorage.getItem(TELEMETRY_OPT_OUT)!=='1'; }
   function enqueueTelemetry(detail){
-    if(!telemetryEnabled() || !getToken() || !detail || typeof detail!=='object' || !detail.name || !detail.eventId) return;
+    if(!telemetryEnabled() || !getToken() || scope==='guest' || !detail || typeof detail!=='object' || !detail.name || !detail.eventId) return;
     telemetryQueue.push(detail);
-    if(telemetryQueue.length>100) telemetryQueue.splice(0,telemetryQueue.length-100);
+    if(telemetryQueue.length>500) telemetryQueue.splice(0,telemetryQueue.length-500);
+    persistTelemetry();
     scheduleTelemetryFlush(1200);
   }
   function scheduleTelemetryFlush(delay=1200){
@@ -41,17 +51,20 @@
     telemetryFlushTimer=setTimeout(flushTelemetry,delay);
   }
   async function flushTelemetry(){
-    if(telemetrySending || !configured() || !getToken() || !telemetryQueue.length) return false;
+    if(telemetrySending || !configured() || !getToken() || !account || scope!=='account:'+account.id || !telemetryQueue.length || !telemetryEnabled()) return false;
     telemetrySending=true;
+    const telemetryToken=getToken();
     const batch=telemetryQueue.slice(0,25);
     try{
       await api('telemetry-batch',{
-        sessionToken:getToken(),
+        sessionToken:telemetryToken,
         deviceName:deviceName(),
         appVersion:APP_VERSION,
         events:batch
       });
-      telemetryQueue.splice(0,batch.length);
+      if(getToken()!==telemetryToken) return false;
+      const sent=new Set(batch.map(e=>e.eventId));
+      telemetryQueue=telemetryQueue.filter(e=>!sent.has(e.eventId));persistTelemetry();
       if(telemetryQueue.length) scheduleTelemetryFlush(250);
       return true;
     }catch(error){
@@ -69,16 +82,19 @@
     pageOpenTracked=true;
     trackCloudTelemetry('app_opened');
   }
-  function storeToken(token,remember){
+  function storeToken(token,remember,accountId){
     localStorage.removeItem(LS.token); sessionStorage.removeItem(LS.token);
+    sessionStorage.removeItem('test_cloud_session_account_id');
     (remember?localStorage:sessionStorage).setItem(LS.token,token);
+    if(!remember) sessionStorage.setItem('test_cloud_session_account_id',accountId);
   }
   function clearAuth(){
-    Object.values(LS).forEach(k=>localStorage.removeItem(k));
+    // Keep the account-scoped acknowledgement and pending changes on logout.
+    for(const k of [LS.token,LS.accountId,LS.username]) localStorage.removeItem(k);
+    sessionStorage.removeItem('test_cloud_session_account_id');
     sessionStorage.removeItem(LS.token);
     account=null;
     pageOpenTracked=false;
-    telemetryQueue.length=0;
     clearTimeout(telemetryFlushTimer);
   }
   function deviceName(){
@@ -94,7 +110,7 @@
     const res=await fetch(endpoint(),{
       method:'POST',
       headers:{'content-type':'application/json','apikey':cfg.anonKey},
-      body:JSON.stringify({action,...payload})
+      body:JSON.stringify({action,...payload,clientVersion:982})
     });
     let body={};
     try{ body=await res.json(); }catch(error){}
@@ -132,7 +148,8 @@
   }
   function markDirty(){
     if(suppressDirty || !getToken()) return;
-    localStorage.setItem(LS.dirty,'1');
+    dirtyGeneration++;pendingDirty=true;
+    try{localStorage.setItem(LS.dirty,'1');}catch{}
     setStatus('pending','Değişiklikler bekliyor');
     clearTimeout(syncTimer); syncTimer=setTimeout(()=>syncNow({silent:true}),180000);
   }
@@ -162,30 +179,47 @@
       return false;
     }
 
+    if(!account || (b.scope && b.scope!=='account:'+account.id && b.scope!=='guest')) return false;
+    // Guests cannot upload data to an account. On login the account is loaded separately.
+    if(b.scope==='guest') return false;
+    const syncToken=getToken();
+    const generation=dirtyGeneration;
+    const dirtyAtStart=pendingDirty || localStorage.getItem(LS.dirty)==='1';
     syncing=true;
     setStatus('syncing','Senkronize ediliyor…');
 
     try{
+      if(b.flushLocal && !await b.flushLocal()) throw new Error('Yerel kayıt tamamlanamadı. JSON yedeği al.');
       const controller=SyncControllerFactory.create({
-        meta,
-        pull,
-        push,
-        exportState:()=>b.exportState(),
-        replaceState:state=>{
-          suppressDirty=true;
-          try{
-            b.replaceState(state);
-          }finally{
-            suppressDirty=false;
-          }
+        strict:true,
+        meta:async()=>{
+          const response=await api('sync-meta',{sessionToken:syncToken,deviceName:deviceName()});
+          if(Number(response.apiVersion)!==982) throw new Error('Sunucu sürümü V98.2 değil. Yönetici backend güncellemesini tamamlamalı.');
+          return response;
         },
-        mergeStates,
+        pull:async()=>{const r=await api('sync-pull',{sessionToken:syncToken,deviceName:deviceName()});if(!b.validateState(r.state)) throw new Error('Bulut verisi doğrulanamadı.');return r;},
+        push:async(state,expectedRevision)=>{
+          if(!b.validateState(state)) throw new Error('Yerel veri doğrulaması başarısız; buluta yazılmadı.');
+          if(getToken()!==syncToken) throw new Error('Oturum değişti.');
+          const before=JSON.stringify(b.exportState());
+          if(!await b.flushLocal() || !await b.checkpoint() || JSON.stringify(b.exportState())!==before) throw new Error('Yerel kayıt değişti veya kurtarma noktası alınamadı.');
+          const response=await api('sync-push',{sessionToken:syncToken,deviceName:deviceName(),expectedRevision,state});
+          if(!Number.isSafeInteger(Number(response.revision))||Number(response.revision)!==expectedRevision+1) throw new Error('Sunucu kayıt onayı geçersiz; yerel kayıtlar korunuyor.');
+          return response;
+        },
+        exportState:()=>b.exportState(),
+        replaceState:async state=>{
+          if(getToken()!==syncToken) throw new Error('Oturum değişti.');
+          await b.replaceState(state);
+        },
+        mergeStates:(remote,local)=>{if(!b.validateState(remote)||!b.validateState(local)) throw new Error('Senkronizasyon verisi doğrulanamadı.');return mergeStates(remote,local);},
         stateRisk:(localState,remoteState)=>
           b.cloudStateRisk?.(localState,remoteState)
           || {risky:false},
         confirmDestructive:risk=>
           b.confirmDestructiveCloudReplace?.(risk),
         onRemote:remote=>{
+          if(getToken()!==syncToken || (remote.accountId && account?.id && remote.accountId!==account.id)) throw new Error('Hesap doğrulaması başarısız.');
           account={
             id:remote.accountId,
             username:remote.username
@@ -203,11 +237,11 @@
       });
 
       const result=await controller.run({
-        initial,
-        baseRevision:Number(
+        initial:initial||Boolean(b.requiresInitialSync?.()),
+        baseRevision:b.requiresInitialSync?.()?0:Number(
           localStorage.getItem(LS.baseRevision)||0
         ),
-        dirty:localStorage.getItem(LS.dirty)==='1'
+        dirty:dirtyAtStart || Number(b.getStorageMeta?.().revision||0)!==Number(localStorage.getItem(ackKey)||0)
       });
 
       if(result.protectedLocal){
@@ -226,13 +260,23 @@
         LS.baseRevision,
         String(result.baseRevision)
       );
-      localStorage.removeItem(LS.dirty);
+      if(getToken()!==syncToken) return false;
+      if(dirtyGeneration===generation){
+        pendingDirty=false;
+        localStorage.removeItem(LS.dirty);
+        localStorage.setItem(ackKey,String(b.getStorageMeta?.().revision||0));
+      }else{
+        pendingDirty=true;
+        localStorage.setItem(LS.dirty,'1');
+      }
+      b.acceptInitialSync?.();
+      retryDelay=180000;
       localStorage.setItem(
         LS.lastSync,
         String(Date.now())
       );
 
-      setStatus('ok','Senkronize');
+      setStatus(pendingDirty?'pending':'ok',pendingDirty?'Yeni değişiklikler bekliyor':'Senkronize');
       updateUI();
       if(result.action==='conflict-merge-push'){
         trackCloudTelemetry('sync_conflict',{resolved:true});
@@ -241,7 +285,7 @@
 
       if(!silent){
         toast(
-          'Bulut verileri senkronize edildi.',
+          pendingDirty?'Yeni değişiklikler bir sonraki senkronizasyonu bekliyor.':'Bulut verileri senkronize edildi.',
           'success'
         );
       }
@@ -252,12 +296,18 @@
         trackCloudTelemetry('sync_failed',{status:Number(err.status)||0});
       }
       if(err.status===401){
-        clearAuth();
-        updateUI();
+        // Do not expose or discard the current offline account data on expiry.
+        setStatus('error','Oturum süresi doldu; yeniden giriş gerekli');
         openLogin();
       }
 
-      setStatus('error','Senkronizasyon hatası');
+      if(err.status!==401)setStatus('error',err.body?.code==='data_loss_protected'?'Bulut verisi korundu · Çakışan kayıtları kontrol et':err.status===426?'Uygulama sürümü güncel değil. Yerel veriler korundu.':err.message?.includes('Sunucu sürümü')?err.message:'Senkronizasyon hatası'+(err.status?' ('+err.status+')':'')+' · Yerel kayıtlar korunuyor');
+      if(err.status!==401){
+        pendingDirty=true;try{localStorage.setItem(LS.dirty,'1');}catch{}
+        if(err.body?.code!=='data_loss_protected' && ![400,403,413,422,426].includes(err.status)){
+          clearTimeout(syncTimer);syncTimer=setTimeout(()=>syncNow({silent:true}),retryDelay);retryDelay=Math.min(retryDelay*2,900000);
+        }
+      }
 
       if(!silent){
         toast(
@@ -291,12 +341,14 @@
     const btn=$('cloudLoginSubmit'); if(btn) btn.disabled=true;
     try{
       const result=await api('login',{username,magicWord,accessCode,deviceName:deviceName(),rememberDevice:remember});
-      storeToken(result.sessionToken,remember);
+      if(bridge()?.flushLocal && !await bridge().flushLocal()) throw new Error('Yerel kayıt tamamlanmadı. Önce JSON yedeği al.');
+      storeToken(result.sessionToken,remember,result.accountId);
       account={id:result.accountId,username:result.username};
       localStorage.setItem(LS.username,result.username);
       localStorage.setItem(LS.accountId,result.accountId);
-      localStorage.setItem(LS.baseRevision,'0');
+      if(bridge()?.scope==='account:'+result.accountId && !localStorage.getItem(LS.baseRevision)) localStorage.setItem(LS.baseRevision,'0');
       closeLogin(); updateUI();
+      if(bridge()?.scope!=='account:'+result.accountId){await bridge()?.flushLocal?.();location.reload();return;}
       trackPageOpen();
       await syncNow({initial:true});
       await loadDevices();
@@ -344,12 +396,14 @@
             <button type="button" class="modal-btn primary" id="cloudSignupContinue">Bilgileri Kaydettim · Devam Et</button>
           </div>`;
         $('cloudSignupContinue')?.addEventListener('click',async()=>{
-          storeToken(result.sessionToken,remember);
+          if(bridge()?.flushLocal && !await bridge().flushLocal()){toast('Yerel kayıt tamamlanmadı. Önce JSON yedeği al.','error');return;}
+          storeToken(result.sessionToken,remember,result.accountId);
           account={id:result.accountId,username:result.username};
           localStorage.setItem(LS.username,result.username);
           localStorage.setItem(LS.accountId,result.accountId);
-          localStorage.setItem(LS.baseRevision,'0');
+          if(bridge()?.scope==='account:'+result.accountId && !localStorage.getItem(LS.baseRevision)) localStorage.setItem(LS.baseRevision,'0');
           closeSignup(); updateUI();
+          if(bridge()?.scope!=='account:'+result.accountId){await bridge()?.flushLocal?.();location.reload();return;}
           trackPageOpen();
           await syncNow({initial:true});
           await loadDevices();
@@ -365,13 +419,13 @@
 
   async function logout(){
     try{
-      if(getToken() && localStorage.getItem(LS.dirty)==='1'){
+      if(getToken() && (pendingDirty || localStorage.getItem(LS.dirty)==='1')){
         clearTimeout(syncTimer);
         await syncNow({silent:true});
       }
       if(getToken()) await api('logout',{sessionToken:getToken()});
     }catch(error){}
-    clearAuth(); updateUI(); $('cloudDevices').innerHTML=''; toast('Bu cihazdaki oturum kapatıldı.');
+    if(bridge()?.flushLocal && !await bridge().flushLocal()){toast('Yerel kayıt tamamlanamadı. Çıkmadan önce JSON yedeği al.','error');return;} clearAuth(); updateUI(); $('cloudDevices').innerHTML=''; location.reload();
   }
   async function loadDevices(){
     const box=$('cloudDevices'); if(!box||!getToken()) return;
@@ -432,7 +486,7 @@
         const enabled=Boolean(event.target.checked);
         localStorage.setItem(TELEMETRY_OPT_OUT,enabled?'0':'1');
         if(!enabled){
-          telemetryQueue.length=0;
+          telemetryQueue.length=0;persistTelemetry();
           clearTimeout(telemetryFlushTimer);
         }else if(getToken()){
           pageOpenTracked=false;
@@ -461,9 +515,12 @@
       try{
         const me=await api('me',{sessionToken:getToken(),deviceName:deviceName()});
         account={id:me.accountId,username:me.username}; updateUI();
+        if(bridge()?.scope==='guest'){if(!await bridge().flushLocal()){setStatus('error','Yerel kayıt tamamlanmadı; JSON yedeği al.');return;}localStorage.setItem(LS.accountId,me.accountId);location.reload();return;}
+        if(bridge()?.scope?.startsWith('account:') && bridge().scope!=='account:'+me.accountId){if(!await bridge().flushLocal()){setStatus('error','Hesap değişti; JSON yedeği al.');return;}clearAuth();location.reload();return;}
         trackPageOpen();
+        scheduleTelemetryFlush();
         await syncNow({silent:true,initial:true}); await loadDevices();
-      }catch(err){ if(err.status===401){ clearAuth(); updateUI(); } }
+      }catch(err){ if(err.status===401){setStatus('error','Oturum süresi doldu; yeniden giriş gerekli');openLogin();} }
     }
   }
 
@@ -471,30 +528,38 @@
     enqueueTelemetry(event.detail);
     if(event.detail?.name==='focus_completed'){
       setTimeout(()=>{
-        if(getToken() && localStorage.getItem(LS.dirty)==='1'){
+        if(getToken() && (pendingDirty || localStorage.getItem(LS.dirty)==='1')){
           clearTimeout(syncTimer);
           syncNow({silent:true});
         }
       },0);
     }
   });
+  window.addEventListener('app:storage-pending',()=>{dirtyGeneration++;pendingDirty=true;});
   window.addEventListener('app:data-saved',markDirty);
   window.addEventListener('online',()=>{
-    if(getToken() && localStorage.getItem(LS.dirty)==='1') syncNow({silent:true});
+    if(getToken()) {syncNow({silent:true});scheduleTelemetryFlush();}
   });
   document.addEventListener('visibilitychange',()=>{
     if(document.visibilityState==='hidden'){
       clearTimeout(syncTimer);
-      if(getToken() && localStorage.getItem(LS.dirty)==='1') syncNow({silent:true});
+      if(getToken() && (pendingDirty || localStorage.getItem(LS.dirty)==='1')) syncNow({silent:true});
       flushTelemetry();
     }
   });
   window.addEventListener('pagehide',()=>{
     clearTimeout(syncTimer);
-    if(getToken() && localStorage.getItem(LS.dirty)==='1') syncNow({silent:true});
+    if(getToken() && (pendingDirty || localStorage.getItem(LS.dirty)==='1')) syncNow({silent:true});
   });
   let resumed=false;
   const start=()=>{ if(resumed) return; resumed=true; resume(); };
   window.addEventListener('app:ready',start,{once:true});
-  window.addEventListener('DOMContentLoaded',()=>setTimeout(()=>{ if(window.__APP_CLOUD_BRIDGE__) start(); },350));
+  if(window.__PRODUCTIVITY_READY__) start();
+  window.addEventListener('storage',event=>{
+    if(event.key===LS.token || event.key===LS.accountId){
+      // Another tab changed the shared login. Stop all work before switching accounts.
+      if(!sessionStorage.getItem(LS.token)){clearTimeout(syncTimer);bridge()?.flushLocal?.().then(ok=>{if(ok)location.reload();else setStatus('error','Hesap değişti; JSON yedeği al ve yeniden aç.');});}
+    }
+  });
+  window.addEventListener('app:storage-failed',()=>{setStatus('error','Yerel kayıt başarısız · JSON yedeği al');});
 })();
