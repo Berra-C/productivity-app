@@ -311,7 +311,7 @@
         return '<button class="cal-week-all-chip '+entry.type
           +'" data-date="'+key
           +'" data-action="'+(entry.type==='task'?'focus-task':'view-event')
-          +'" data-id="'+entry.item.id
+          +'" data-id="'+escapeHtml(entry.item.id)
           +'" style="--week-color:'+color
           +'" title="'+escapeHtml(entry.item.title||entry.item.text)+'">'
           +label+escapeHtml(entry.item.title||entry.item.text)
@@ -437,7 +437,7 @@
         return '<button class="cal-week-timed-item '+entry.type
           +'" data-date="'+key
           +'" data-action="'+(entry.type==='task'?'focus-task':'view-event')
-          +'" data-id="'+entry.item.id
+          +'" data-id="'+escapeHtml(entry.item.id)
           +'" style="top:'+top+'px;height:'+height
           +'px;left:calc('+leftPercent
           +'% + 2px);right:auto;width:calc('+widthPercent
