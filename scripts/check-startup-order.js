@@ -80,8 +80,8 @@ for (const [name, declarationText] of declarations) {
   }
 }
 
-const storageIndex = source.indexOf("const STORAGE_KEY = 'direncAgaci_v2';");
-const backupIndex = source.indexOf("const BACKUP_KEY = STORAGE_KEY + '_backup';");
+const storageIndex = source.indexOf("const STORAGE_KEY=");
+const backupIndex = source.indexOf("const BACKUP_KEY=STORAGE_KEY+");
 const repositoryIndex = source.indexOf(
   'const AppStorageRepository = StatePersistence.createRepository('
 );
