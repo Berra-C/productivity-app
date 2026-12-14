@@ -17,7 +17,25 @@
       if(raw.taskTags !== undefined && !Array.isArray(raw.taskTags)) return false;
       if(raw.collection !== undefined && !Array.isArray(raw.collection)) return false;
       if(raw.sessionLog !== undefined && (!raw.sessionLog || typeof raw.sessionLog!=='object' || Array.isArray(raw.sessionLog))) return false;
-      return true;
+      // Reject prototype-mutating keys and malformed nested structures before rendering.
+      let nodes=0;
+      function safe(value,depth=0){
+        if(++nodes>1000000 || depth>32) return false;
+        if(value===null || typeof value==='boolean') return true;
+        if(typeof value==='string') return value.length<=100000;
+        if(typeof value==='number') return Number.isFinite(value);
+        if(typeof value!=='object') return false;
+        return Object.entries(value).every(([k,v])=>!['__proto__','prototype','constructor'].includes(k)&&k.length<=500&&safe(v,depth+1));
+      }
+      const record=v=>v && typeof v==='object' && !Array.isArray(v);
+      const list=v=>Array.isArray(v)&&v.every(record);
+      if(!Object.entries(raw.days).every(([k,v])=>/^\d{4}-\d{2}-\d{2}$/.test(k)&&record(v))) return false;
+      if(raw.sessionLog && !Object.entries(raw.sessionLog).every(([k,v])=>/^\d{4}-\d{2}-\d{2}$/.test(k)&&list(v))) return false;
+      for(const k of ['tasks','events','taskTags','collection','badgeUnlockLog']) if(raw[k]!==undefined&&!list(raw[k])) return false;
+      for(const v of [...(raw.tasks||[]),...(raw.events||[]),...(raw.taskTags||[]),...Object.values(raw.sessionLog||{}).flat()]){
+        if(v.id!=null && (typeof v.id!=='string'||! /^[a-zA-Z0-9_.:@+-]{1,200}$/.test(v.id))) return false;
+      }
+      return safe(raw);
     }
 
     function migrate(raw){
@@ -109,6 +127,13 @@
     if(!Array.isArray(raw.speciesDeck)) raw.speciesDeck = [];
     if(!Array.isArray(raw.collection)) raw.collection = [];
     if(!Array.isArray(raw.badgeUnlockLog)) raw.badgeUnlockLog = [];
+    const badgeKeys=new Set();
+    raw.badgeUnlockLog=raw.badgeUnlockLog.filter(b=>{
+      if(!b||typeof b!=='object') return false;
+      const key=JSON.stringify([b.icon,b.label,b.category,b.at]);
+      if(badgeKeys.has(key)) return false;
+      badgeKeys.add(key); return true;
+    });
     if(!raw.days || typeof raw.days!=='object' || Array.isArray(raw.days)) raw.days = {};
     if(!raw.sessionLog || typeof raw.sessionLog!=='object' || Array.isArray(raw.sessionLog)) raw.sessionLog = {};
     Object.keys(raw.sessionLog).forEach(key=>{
