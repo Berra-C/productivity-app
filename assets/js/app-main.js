@@ -1,7 +1,17 @@
 (function(){
-  const STORAGE_KEY = 'direncAgaci_v2';
-  const BACKUP_KEY = STORAGE_KEY + '_backup';
-  const OLD_KEY = 'direncAgaci_v1';
+  const LEGACY_STORAGE_KEY='direncAgaci_v2';
+  const accountScope=(()=>{
+    try{
+      const sessionToken=sessionStorage.getItem('test_cloud_session');
+      const token=sessionToken||localStorage.getItem('test_cloud_session');
+      const id=(sessionToken&&sessionStorage.getItem('test_cloud_session_account_id'))||localStorage.getItem('test_cloud_account_id');
+      return token && id && /^[a-zA-Z0-9_-]{1,100}$/.test(id)?'account:'+id:'guest';
+    }catch{return 'guest';}
+  })();
+  // V97 shared data has no trustworthy account owner. Never auto-attach it.
+  const STORAGE_KEY=LEGACY_STORAGE_KEY+':'+accountScope;
+  const BACKUP_KEY=STORAGE_KEY+'_backup';
+  const OLD_KEY=null;
   const SCHEMA_VERSION = 49;
 
   // Runtime modules must be initialized before repositories/state consume them.
@@ -136,12 +146,11 @@
   touchTabHeartbeat();
   const tabHeartbeatInterval=setInterval(touchTabHeartbeat,5000);
 
-  // IndexedDB şimdilik ikincil, geriye uyumlu bir ayna katmanıdır.
-  // Ana açılış kaynağı localStorage olarak kalır.
+  // IndexedDB is the durable primary, partitioned by account.
   const IDB_NAME = 'test_app_storage';
   const IDB_VERSION = 1;
   const IDB_STORE = 'snapshots';
-  const IDB_PRIMARY_KEY = 'app-data';
+  const IDB_PRIMARY_KEY = 'app-data:'+accountScope;
 
   const StateMigration=StateMigrationFactory.create({
     schemaVersion:SCHEMA_VERSION,
@@ -156,6 +165,8 @@
     storeName:IDB_STORE,
     primaryKey:IDB_PRIMARY_KEY,
     schemaVersion:SCHEMA_VERSION,
+    writerId:TAB_ID,
+    onConflict:()=>{storageConflict=true;},
     now:()=>Date.now(),
     logger:console
   });
@@ -399,7 +410,16 @@
     sessionKeys.forEach(key=>{
       const list=Array.isArray(data.sessionLog[key]) ? data.sessionLog[key] : [];
       list.forEach(recomputeSessionDuration);
-      recomputeSessionDay(key);
+      // Do not interpret a missing/empty bucket as deletion. If historical
+      // aggregates exceed detailed records, preserve them until explicit edit.
+      if(list.length){
+        const before={...data.days[key]};
+        recomputeSessionDay(key);
+        const day=getDay(key);
+        for(const field of ['workSeconds','sessions','distraction']) day[field]=Math.max(Number(before[field])||0,Number(day[field])||0);
+        for(const [k,v] of Object.entries(before.distractionCategories||{})) day.distractionCategories[k]=Math.max(Number(v)||0,Number(day.distractionCategories[k])||0);
+        if(before.goalCelebrated && day.workSeconds>=dayGoalSeconds(key)) day.goalCelebrated=true;
+      }
     });
     return true;
   }
@@ -648,6 +668,12 @@
 
   let dataWasReset = false;
   let startupNeedsIDBRecovery = false;
+  let startupRequiresInitialSync=false;
+  let storageConflict=false;
+  let storageFailed=false;
+  let storageChannel=null;
+  try{if(typeof BroadcastChannel==='function') storageChannel=new BroadcastChannel('productivity-storage:'+accountScope);}catch{}
+  const notifyCommitted=()=>{storageFailed=false; try{storageChannel?.postMessage({writer:TAB_ID});}catch{}};
 
   function tryMigrateStoredData(raw,sourceLabel){
     return StateMigration.tryMigrate(raw,sourceLabel);
@@ -655,6 +681,10 @@
 
   const AppStorageRepository = StatePersistence.createRepository({
     storage:window.localStorage,
+    idbPrimary:true,
+    emergencyKey:STORAGE_KEY+':emergency:'+TAB_ID,
+    onCommitted:notifyCommitted,
+    onFailure:()=>{storageFailed=true;stateWriter?.invalidateBaseline();window.dispatchEvent(new CustomEvent('app:storage-failed'));showToast(storageConflict?'Başka sekme veri kaydetti. Bu sekmenin kurtarma kopyasını indir, sonra yeniden aç.':'Yerel kayıt başarısız! JSON yedeği al.','error');},
     primaryKey:STORAGE_KEY,
     backupKey:BACKUP_KEY,
     legacyKey:OLD_KEY,
@@ -665,7 +695,8 @@
   });
 
   function loadData(){
-    const raw = AppStorageRepository.readPrimary();
+    startupNeedsIDBRecovery=true;
+    const raw=AppStorageRepository.readPrimary();
     const primary=tryMigrateStoredData(raw,'Primary storage');
     if(primary) return primary;
 
@@ -679,6 +710,7 @@
 
     const old = AppStorageRepository.readLegacy();
 
+    startupRequiresInitialSync=true;
     const fresh = freshData();
     if(old){
       fresh.totalResists = old.total || 0;
@@ -713,7 +745,63 @@
   }
 
   async function recoverFromIndexedDBIfNeeded(){
-    return StateRecoveryCoordinator.recoverIfNeeded();
+    // No account guesses: legacy copies remain unassigned and exportable.
+    const scoped=await RecoveryStore.readRaw();
+    const disk=RecoveryStore.parse(scoped,looksValid);
+    RecoveryStore.setBaseline(scoped?.payload??null);
+    if(scoped && !disk){
+      storageFailed=true; storageConflict=true; RecoveryStore.setBaseline(null); startupNeedsIDBRecovery=false;
+      showToast('Yerel kayıt okunamadı; kurtarma kopyasını indir.','error');
+      return false;
+    }
+    if(!disk) startupRequiresInitialSync=true;
+    if(disk){
+      // IDB is authoritative. A divergent cache is quarantined, not promoted.
+      const cache=AppStorageRepository.readRaw(STORAGE_KEY);
+      if(cache && cache!==scoped.payload){
+        await RecoveryStore.write(cache,IDB_PRIMARY_KEY+':cache-recovery');
+      }
+      data=migrateData(disk);
+      AppStorageRepository.acceptDurableSnapshot(scoped.payload);
+      startupRequiresInitialSync=false;
+    }
+    // Do not let an async write silently erase a V97 source. Archive copies
+    // into a global *unassigned* area; never upload them automatically.
+    await archiveLegacyStorage();
+    startupNeedsIDBRecovery=false;
+    rebuildDerivedWorkData(); refillDeckIfNeeded(); reconcileStreakFreeze(); reconcileStaleRunningTimerOnStartup();
+    if(!longSessionReviewPending) repairTodayWorkAggregateFromSessions(); syncTimerState();
+    // Avoid creating a new primary revision merely by opening a second tab.
+    if(disk && semanticSnapshot(data)===semanticSnapshot(JSON.parse(scoped.payload))) stateWriter?.acceptCurrentState();
+    else {saveData({force:true}); await AppStorageRepository.flush();}
+    renderAfterExternalSync();
+    return Boolean(disk);
+  }
+
+  async function archiveLegacyStorage(){
+    for(const key of [LEGACY_STORAGE_KEY,LEGACY_STORAGE_KEY+'_backup',LEGACY_STORAGE_KEY+'_pre_import','direncAgaci_v1']){
+      const raw=AppStorageRepository.readRaw(key);
+      if(!raw) continue;
+      const archive='unassigned-v97:'+key;
+      const existing=await RecoveryStore.readRaw(archive);
+      if(existing && existing.payload!==raw) continue;
+      if(!existing && !await RecoveryStore.write(raw,archive)) continue;
+      const check=await RecoveryStore.readRaw(archive);
+      if(check?.payload===raw && AppStorageRepository.readRaw(key)===raw) AppStorageRepository.remove(key);
+    }
+    // Original V97 IndexedDB is deliberately left in place, never auto-adopted.
+  }
+
+  async function unassignedLegacyPoints(){
+    const points=[];
+    for(const key of [LEGACY_STORAGE_KEY,LEGACY_STORAGE_KEY+'_backup',LEGACY_STORAGE_KEY+'_pre_import','direncAgaci_v1']){
+      const raw=AppStorageRepository.readRaw(key);
+      const archived=await RecoveryStore.readRaw('unassigned-v97:'+key);
+      if(archived) points.push(archived);
+      if(raw && raw!==archived?.payload) points.push({key:'unassigned-v97:'+key,savedAt:0,payload:raw});
+    }
+    const old=await RecoveryStore.readRaw('app-data'); if(old) points.push({...old,key:'unassigned-v97:app-data'});
+    return points;
   }
 
   // Bir sonraki depolama geçişi için geliştirici erişimi.
@@ -820,9 +908,11 @@
   }
 
   function saveData(options={}){
-    if(!stateWriter) return false;
+    if(!stateWriter || startupNeedsIDBRecovery) return false;
     try{
-      return stateWriter.save(options).ok;
+      const result=stateWriter.save(options);
+      if(result.pending && !result.skipped && !options.suppressCloud) window.dispatchEvent(new CustomEvent('app:storage-pending'));
+      return result.ok;
     }catch(err){
       console.error('Veri kaydedilemedi:',err);
       return false;
@@ -915,9 +1005,13 @@
     exportState(){
       return JSON.parse(JSON.stringify(data));
     },
-    replaceState(raw,{persist=true}={}){
+    async replaceState(raw,{persist=true}={}){
       if(!raw || typeof raw!=='object' || !looksValid(raw)) throw new Error('Geçersiz bulut verisi');
 
+      if(storageConflict) throw new Error('Sekmeler arası veri çakışması; önce kurtarma yedeği al.');
+      const before=JSON.stringify(data);
+      if(persist && !await RecoveryStore.checkpoint(before,'pre-sync-'+TAB_ID)) throw new Error('Yerel kurtarma noktası oluşturulamadı.');
+      if(JSON.stringify(data)!==before) throw new Error('Yerel veri değişti; senkronizasyon ertelendi.');
       const localTimer=captureDeviceLocalTimerState();
       const incoming=migrateData(JSON.parse(JSON.stringify(raw)));
       data=restoreDeviceLocalTimerState(incoming,localTimer);
@@ -934,41 +1028,58 @@
         ensureTimerScheduler();
       }
 
-      if(persist) saveData({force:true,suppressCloud:true});
+        if(persist && (!saveData({force:true,suppressCloud:true}) || !await AppStorageRepository.flush())){
+        // The pre-sync checkpoint is durable; never roll back concurrent edits.
+        data=window.ProductivityStateMerge.mergeStates(JSON.parse(before),data); stateWriter?.invalidateBaseline(); renderAfterExternalSync();
+        throw new Error('Bulut verisi yerelde kaydedilemedi. Önceki kopya korundu.');
+      }
       renderAfterExternalSync();
       return true;
     },
     validateState(raw){
       try{ return !!(raw && typeof raw==='object' && looksValid(raw)); }catch(error){ return false; }
     },
+    scope:accountScope,
+    requiresInitialSync:()=>startupRequiresInitialSync,
+    acceptInitialSync:()=>{startupRequiresInitialSync=false;},
+    async flushLocal(){
+      if(storageConflict || startupNeedsIDBRecovery) return false;
+      for(let i=0;i<3;i++){
+        const committed=AppStorageRepository.committedSnapshot();
+        if(!committed || semanticSnapshot(JSON.parse(committed))!==semanticSnapshot(data)) saveData();
+        if(!await AppStorageRepository.flush() || storageConflict || storageFailed) return false;
+        const durable=AppStorageRepository.committedSnapshot();
+        if(durable && semanticSnapshot(JSON.parse(durable))===semanticSnapshot(data)) return true;
+      }
+      return false;
+    },
+    checkpoint:()=>RecoveryStore.checkpoint(JSON.stringify(data),'pre-sync-'+TAB_ID),
+    recoveryPoints:()=>RecoveryStore.listRecovery(),
     saveLocal(){ return saveData({force:true,suppressCloud:true}); },
     getStorageMeta(){ return JSON.parse(JSON.stringify(data.storageMeta||{})); }
   };
 
-  window.addEventListener('storage', event=>{
-    if(event.key!==STORAGE_KEY || !event.newValue) return;
-    let incoming;
-    try{
-      const parsed=JSON.parse(event.newValue);
-      if(!looksValid(parsed)) return;
-      incoming=migrateData(parsed);
-    }catch(error){
-      return;
+  async function refreshFromOtherTab(){
+    if(startupNeedsIDBRecovery || storageConflict || storageFailed) return;
+    const before=JSON.stringify(data);
+    if(!await AppStorageRepository.flush() || storageConflict || JSON.stringify(data)!==before) return;
+    const snap=await RecoveryStore.readRaw();
+    if(!snap || JSON.stringify(data)!==before || snap.payload===AppStorageRepository.committedSnapshot()) return;
+    const incoming=RecoveryStore.parse(snap,looksValid);
+    if(!incoming) return;
+    // If there are unsaved mutations or a live timer, do not silently replace.
+    const committed=AppStorageRepository.committedSnapshot();
+    if(!committed || semanticSnapshot(JSON.parse(committed))!==semanticSnapshot(data) || data.isWorking || data.activeSessionId){
+      showToast('Başka sekme güncellendi; kayıtlar çakışırsa kurtarma kopyası tutulur.','error'); return;
     }
-
-    const cmp=storageMetaCompare(incoming.storageMeta,data.storageMeta);
-    if(cmp>0){
-      adoptExternalState(incoming);
-      return;
-    }
-
-    if(cmp<0 && !reassertStorageTimer){
-      reassertStorageTimer=setTimeout(()=>{
-        reassertStorageTimer=null;
-        saveData({force:true});
-      },50);
-    }
-  });
+    if(cloudStateRisk(data,incoming).risky){showToast('Diğer sekmedeki değişiklik güvenli biçimde alınamadı.','error');return;}
+    // No await between final comparison, baseline change and adoption.
+    RecoveryStore.setBaseline(snap.payload);
+    AppStorageRepository.acceptDurableSnapshot(snap.payload);
+    adoptExternalState(migrateData(incoming));
+  }
+  if(storageChannel) storageChannel.onmessage=event=>{if(event.data?.writer!==TAB_ID) refreshFromOtherTab().catch(()=>{});};
+  window.addEventListener('storage',event=>{if(event.key===STORAGE_KEY) refreshFromOtherTab().catch(()=>{});});
 
   const TaskRepository=TaskRepositoryFactory.create({
     getState:()=>data
@@ -1368,7 +1479,7 @@
 
     const day = getDay(key);
     const current = Math.max(0, Math.round(Number(day.workSeconds || 0)));
-    if(Math.abs(current - recorded) <= 2) return false;
+    if(recorded <= current+2) return false; // never reduce an aggregate in automatic repair
 
     day.workSeconds = recorded;
     if(recorded < dayGoalSeconds(key)) day.goalCelebrated = false;
@@ -1379,12 +1490,18 @@
 
   function persistActiveWorkForExit(){
     const ownsTimer=!data?.activeTimerOwnerId || data.activeTimerOwnerId===TAB_ID;
-    if(ownsTimer) saveData({force:true});
+    if(ownsTimer) saveData();
     clearTabHeartbeat();
   }
 
   window.addEventListener('pagehide', persistActiveWorkForExit);
-  window.addEventListener('beforeunload', persistActiveWorkForExit);
+  window.addEventListener('beforeunload', event=>{
+    persistActiveWorkForExit();
+    const durable=AppStorageRepository.committedSnapshot();
+    if(storageFailed || storageConflict || !durable || semanticSnapshot(JSON.parse(durable))!==semanticSnapshot(data)){
+      event.preventDefault(); event.returnValue='';
+    }
+  });
 
   document.addEventListener('visibilitychange', ()=>{
     if(document.visibilityState === 'hidden'){
@@ -4282,6 +4399,27 @@
     showToast('Yedek dosyası oluşturuldu.', true);
   });
 
+  const recoveryButton=document.createElement('button');
+  recoveryButton.type='button'; recoveryButton.className=el.exportBtn.className;
+  recoveryButton.textContent='Yerel kurtarma noktaları'; recoveryButton.id='localRecoveryBtn';
+  el.exportBtn.insertAdjacentElement('afterend',recoveryButton);
+  recoveryButton.addEventListener('click',async()=>{
+    const points=[...await RecoveryStore.listRecovery(),...AppStorageRepository.emergencyCopies(),...(accountScope==='guest'?await unassignedLegacyPoints():[])];
+    const panel=document.createElement('div');panel.className='modal-backdrop show';
+    const modal=document.createElement('div');modal.className='modal';panel.appendChild(modal);
+    const title=document.createElement('h3');title.textContent='Yerel kurtarma noktaları';modal.appendChild(title);
+    const note=document.createElement('p');note.textContent='Bir kopyayı indir; yalnızca sana ait olduğunu bildiğin yedeği doğru hesaba aktar. Sahibi belirsiz V97 verileri otomatik yüklenmez.';modal.appendChild(note);
+    for(const point of points){
+      const parsed=RecoveryStore.parse(point,looksValid);if(!parsed) continue;
+      const btn=document.createElement('button');btn.type='button';btn.className='modal-btn';
+      btn.textContent=(point.key.startsWith('unassigned-v97:')?'Eski sahipsiz V97 yedeği — yalnızca sahibin indirip doğru hesaba aktarması için':new Date(point.savedAt).toLocaleString('tr-TR'))+' · '+point.key;
+      btn.addEventListener('click',()=>{
+        const blob=new Blob([JSON.stringify({app:'Test',formatVersion:1,schemaVersion:SCHEMA_VERSION,exportedAt:new Date().toISOString(),data:parsed})],{type:'application/json'});
+        const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download='productivity-recovery-'+point.savedAt+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),2000);
+      });modal.appendChild(btn);
+    }
+    const close=document.createElement('button');close.type='button';close.className='modal-btn';close.textContent='Kapat';close.addEventListener('click',()=>panel.remove());modal.appendChild(close);document.body.appendChild(panel);
+  });
   el.importBtn.addEventListener('click', ()=> el.importFile.click());
 
   el.importFile.addEventListener('change', async (e)=>{
@@ -4305,16 +4443,22 @@
       }
 
       const ok = await askConfirm(
-        'Yedek geri yüklendiğinde mevcut verilerin yerini dosyadaki veriler alacak. İşlem öncesinde mevcut durumun yerel güvenlik kopyası tutulacak.',
+        'Yedek mevcut kayıtlarla birleştirilecek. İşlem öncesinde mevcut durumun yerel güvenlik kopyası tutulacak.',
         'Yedeği Geri Yükle',
         false
       );
       if(!ok){ e.target.value = ''; return; }
 
-      AppStorageRepository.savePreImport(data);
+      const beforeImport=JSON.stringify(data);
+      if(storageConflict || !await RecoveryStore.checkpoint(beforeImport,'pre-import-'+TAB_ID) || JSON.stringify(data)!==beforeImport){
+        showToast('Güvenlik yedeği alınamadı; içe aktarma iptal edildi.','error');
+        e.target.value='';return;
+      }
 
-      const merged = freshData();
-      Object.assign(merged, payload);
+      const imported=migrateData(JSON.parse(JSON.stringify(payload)));
+      const merged = window.ProductivityStateMerge.mergeStates(data,imported);
+      if(cloudStateRisk(data,merged).risky || cloudStateRisk(imported,merged).risky){showToast('Yedek birleştirme veri kaybı riski taşıyor; mevcut veriler değiştirilmedi.','error');e.target.value='';return;}
+      // Import is a recovery merge, not a destructive replacement.
       data = migrateData(merged);
       rebuildDerivedWorkData();
 
@@ -4332,7 +4476,7 @@
 
       refillDeckIfNeeded();
       syncTimerState();
-      saveData();
+      if(!saveData({force:true}) || !await AppStorageRepository.flush()){showToast('İçe aktarma bellekte kaldı; JSON yedeği al.','error');return;}
       expandedSessions.clear();
       showHiddenSessions = false;
 
@@ -4358,7 +4502,7 @@
     const ok = await askConfirm('Tüm ilerlemen (ağaçlar, koleksiyon, rozetler, oturumlar, istatistikler) kalıcı olarak silinecek. Bu işlem geri alınamaz. Emin misin?');
     if(!ok) return;
 
-    await AppStorageRepository.resetAll();
+    if(storageConflict || !await RecoveryStore.checkpoint(JSON.stringify(data),'pre-reset-'+TAB_ID) || !await AppStorageRepository.resetAll()){showToast('Sıfırlama güvenle tamamlanamadı; veri korunuyor.','error');return;}
 
     data = freshData();
     refillDeckIfNeeded();
@@ -5244,7 +5388,7 @@
   function renderTaskTagControls(){
     const previous = el.taskTagInput.value;
     if(data.taskTags.length){
-      el.taskTagInput.innerHTML = data.taskTags.map(tag=>'<option value="'+tag.id+'">#'+escapeHtml(tag.name)+'</option>').join('') + '<option value="">Etiketsiz</option>';
+      el.taskTagInput.innerHTML = data.taskTags.map(tag=>'<option value="'+escapeHtml(tag.id)+'">#'+escapeHtml(tag.name)+'</option>').join('') + '<option value="">Etiketsiz</option>';
       el.taskTagInput.value = data.taskTags.some(t=>t.id===previous) ? previous : data.taskTags[0].id;
     } else {
       el.taskTagInput.innerHTML = '<option value="">Etiketsiz</option>';
@@ -5253,7 +5397,7 @@
     let filters = '<button class="task-filter task-folder-tab'+(currentTaskFilter==='all'?' active':'')+'" data-filter="all"><span class="folder-tab-dot all"></span>Tümü</button>';
     filters += data.taskTags.map(tag=>{
       const labels=(tag.labels||[]).map(label=>'<span class="task-folder-label">#'+escapeHtml(label)+'</span>').join('');
-      return '<span class="task-folder-wrap"><button class="task-filter task-folder-tab task-filter-tag'+(currentTaskFilter===tag.id?' active':'')+'" data-filter="'+tag.id+'" style="--tag-color:'+safeTagColor(tag.color)+';--tag-glow:'+safeTagColor(tag.color)+'"><span class="folder-tab-dot"></span>'+escapeHtml(tag.name)+'</button>'+(labels?'<span class="task-folder-labels">'+labels+'</span>':'')+'</span>';
+      return '<span class="task-folder-wrap"><button class="task-filter task-folder-tab task-filter-tag'+(currentTaskFilter===tag.id?' active':'')+'" data-filter="'+escapeHtml(tag.id)+'" style="--tag-color:'+safeTagColor(tag.color)+';--tag-glow:'+safeTagColor(tag.color)+'"><span class="folder-tab-dot"></span>'+escapeHtml(tag.name)+'</button>'+(labels?'<span class="task-folder-labels">'+labels+'</span>':'')+'</span>';
     }).join('');
     el.taskFilterRow.innerHTML = filters;
 
@@ -5267,11 +5411,11 @@
       return;
     }
     el.taskTagManageList.innerHTML = data.taskTags.map(tag=>
-      '<div class="task-tag-manage-item" draggable="true" data-tag-id="'+tag.id+'">'
+      '<div class="task-tag-manage-item" draggable="true" data-tag-id="'+escapeHtml(tag.id)+'">'
       + '<span class="task-tag-drag" title="Sürükle">☰</span>'
-      + '<input class="task-tag-dot" type="color" value="'+safeTagColor(tag.color)+'" data-action="color-tag" data-tag-id="'+tag.id+'" aria-label="Etiket rengini değiştir">'
+      + '<input class="task-tag-dot" type="color" value="'+safeTagColor(tag.color)+'" data-action="color-tag" data-tag-id="'+escapeHtml(tag.id)+'" aria-label="Etiket rengini değiştir">'
       + '<span class="task-tag-manage-name">#'+escapeHtml(tag.name)+'</span>'
-      + '<button class="task-tag-delete" data-action="delete-tag" data-tag-id="'+tag.id+'" aria-label="Etiketi sil">✕</button>'
+      + '<button class="task-tag-delete" data-action="delete-tag" data-tag-id="'+escapeHtml(tag.id)+'" aria-label="Etiketi sil">✕</button>'
       + '</div>'
     ).join('');
   }
@@ -5971,13 +6115,13 @@
     const meta = isMultiDayEvent(ev) ? eventDateRangeLabel(ev) : (ev.time ? (ev.endTime ? ev.time+'–'+ev.endTime : ev.time) : 'Tüm gün');
     const color = eventColor(ev);
     const repeatHtml = ev.repeat && ev.repeat!=='none' ? '<span class="task-repeat-badge">↻ '+repeatEventLabel(ev.repeat,ev.repeatDays)+'</span>' : '';
-    return '<div class="task-card event-card" data-action="view-event" data-id="'+ev.id+'" style="border-left-color:'+color+'">'
+    return '<div class="task-card event-card" data-action="view-event" data-id="'+escapeHtml(ev.id)+'" style="border-left-color:'+color+'">'
       + '<span class="event-icon" style="background:'+hexToRgba(color,0.2)+'; color:'+color+';">📌</span>'
       + '<div class="task-card-body"><div class="task-text">'+escapeHtml(ev.title)+'</div><span class="task-due-badge" style="background:'+hexToRgba(color,0.16)+'; color:'+color+';">🕐 '+meta+'</span>'+repeatHtml+(ev.description?'<div class="event-description-preview">'+escapeHtml(ev.description)+'</div>':'')+'</div>'
-      + '<button class="event-focus-btn" data-action="view-event" data-id="'+ev.id+'" title="Etkinlik detaylarını aç">Detay</button>'
-      + '<label class="event-color-edit-wrap" style="--event-color:'+color+'" title="Rengi değiştir"><input type="color" class="event-color-edit" data-action="change-event-color" data-id="'+ev.id+'" value="'+color+'" aria-label="Etkinlik rengini değiştir"></label>'
-      + '<button class="task-del" data-action="edit-event" data-id="'+ev.id+'" aria-label="Etkinliği düzenle" title="Etkinliği düzenle">✎</button>'
-      + '<button class="task-del" data-action="delete-event" data-id="'+ev.id+'">✕</button>'
+      + '<button class="event-focus-btn" data-action="view-event" data-id="'+escapeHtml(ev.id)+'" title="Etkinlik detaylarını aç">Detay</button>'
+      + '<label class="event-color-edit-wrap" style="--event-color:'+color+'" title="Rengi değiştir"><input type="color" class="event-color-edit" data-action="change-event-color" data-id="'+escapeHtml(ev.id)+'" value="'+color+'" aria-label="Etkinlik rengini değiştir"></label>'
+      + '<button class="task-del" data-action="edit-event" data-id="'+escapeHtml(ev.id)+'" aria-label="Etkinliği düzenle" title="Etkinliği düzenle">✎</button>'
+      + '<button class="task-del" data-action="delete-event" data-id="'+escapeHtml(ev.id)+'">✕</button>'
       + '</div>';
   }
 
@@ -6143,13 +6287,13 @@
     } else {
       meta += ' · Tüm gün';
     }
-    return '<div class="task-card event-card" data-action="view-event" data-id="'+ev.id+'" style="border-left-color:'+color+'">'
+    return '<div class="task-card event-card" data-action="view-event" data-id="'+escapeHtml(ev.id)+'" style="border-left-color:'+color+'">'
       + '<span class="event-icon" style="background:'+hexToRgba(color,0.2)+'; color:'+color+';">📌</span>'
       + '<div class="task-card-body"><div class="task-text">'+escapeHtml(ev.title)+'</div><span class="task-due-badge" style="background:'+hexToRgba(color,0.16)+'; color:'+color+';">🕐 '+meta+'</span>'+repeatHtml+(ev.description?'<div class="event-description-preview">'+escapeHtml(ev.description)+'</div>':'')+'</div>'
-      + '<button class="event-focus-btn" data-action="view-event" data-id="'+ev.id+'" title="Etkinlik detaylarını aç">Detay</button>'
-      + '<label class="event-color-edit-wrap" style="--event-color:'+color+'" title="Rengi değiştir"><input type="color" class="event-color-edit" data-action="change-event-color" data-id="'+ev.id+'" value="'+color+'" aria-label="Etkinlik rengini değiştir"></label>'
-      + '<button class="task-del" data-action="edit-event" data-id="'+ev.id+'" aria-label="Etkinliği düzenle" title="Etkinliği düzenle">✎</button>'
-      + '<button class="task-del" data-action="delete-event" data-id="'+ev.id+'">✕</button>'
+      + '<button class="event-focus-btn" data-action="view-event" data-id="'+escapeHtml(ev.id)+'" title="Etkinlik detaylarını aç">Detay</button>'
+      + '<label class="event-color-edit-wrap" style="--event-color:'+color+'" title="Rengi değiştir"><input type="color" class="event-color-edit" data-action="change-event-color" data-id="'+escapeHtml(ev.id)+'" value="'+color+'" aria-label="Etkinlik rengini değiştir"></label>'
+      + '<button class="task-del" data-action="edit-event" data-id="'+escapeHtml(ev.id)+'" aria-label="Etkinliği düzenle" title="Etkinliği düzenle">✎</button>'
+      + '<button class="task-del" data-action="delete-event" data-id="'+escapeHtml(ev.id)+'">✕</button>'
       + '</div>';
   }
 
@@ -6452,6 +6596,7 @@
       speciesPoolSize:SPECIES_POOL.length,
       growthStage:getGrowthStage(data.treeProgress),
       speciesColors:SPECIES_COLORS,
+      escapeHtml,
       displayDate
     });
   }
@@ -6542,6 +6687,8 @@
     setTimeout(()=> modalController.open(backdrop,{onCancel:finish,focus:nextBtn}), 300);
   }
 
+  // Prevent new user edits while asynchronous recovery is still choosing data.
+  document.body.inert=true;
   const StartupController=StartupControllerFactory.create({
     recover:()=>recoverFromIndexedDBIfNeeded(),
     wasReset:()=>dataWasReset,
@@ -6552,11 +6699,9 @@
     clearRecoveryPending:()=>{
       startupNeedsIDBRecovery=false;
     },
-    saveFallback:()=>saveData(),
+    saveFallback:()=>{storageFailed=true;showToast('Yerel kurtarma başarısız; yedek indir.','error');},
     initOnboarding:()=>initOnboarding(),
-    dispatchReady:()=>window.dispatchEvent(
-      new CustomEvent('app:ready')
-    ),
+    dispatchReady:()=>{document.body.inert=false;window.__PRODUCTIVITY_READY__=true;window.dispatchEvent(new CustomEvent('app:ready'));},
     logger:console
   });
 
