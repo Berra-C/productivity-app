@@ -41,6 +41,10 @@
       throw new Error('StatePersistence primaryKey/backupKey gerekli');
     }
 
+    let pending=Promise.resolve(true);
+    let latest=null;
+    let committedLatest=null;
+    const idbPrimary=!!options.idbPrimary;
     function readRaw(key){
       try{ return storage.getItem(key); }
       catch(error){ return null; }
@@ -75,11 +79,16 @@
     return Object.freeze({
       readJson,
       readRaw,
+      emergencyCopies(){
+        const points=[];
+        try{for(let i=0;i<storage.length;i++){const key=storage.key(i);if(key?.startsWith(primaryKey+':emergency:')) points.push({key,savedAt:0,payload:readRaw(key)});}}catch{}
+        return points;
+      },
       writeRaw,
       remove,
 
       readPrimary(){
-        return readJson(primaryKey);
+        return latest?JSON.parse(latest):readJson(primaryKey);
       },
 
       readBackup(){
@@ -91,13 +100,36 @@
       },
 
       readPrimaryMeta(){
-        const raw=readJson(primaryKey);
+        const raw=latest?JSON.parse(latest):readJson(primaryKey);
         return raw && raw.storageMeta && typeof raw.storageMeta==='object'
           ? raw.storageMeta
           : null;
       },
 
       commitSnapshot(serialized,{mirror=true}={}){
+        if(idbPrimary){
+          latest=serialized;
+          // Serialize writes; never publish the shared cache before IDB commits.
+          if(!mirror) return false;
+          pending=pending.catch(()=>false).then(async()=>{
+            let ok=false;
+            try{ok=await mirrorSnapshot(serialized)===true;}catch{}
+            if(ok){
+              committedLatest=serialized;
+              if(options.emergencyKey && readRaw(options.emergencyKey)===serialized) remove(options.emergencyKey);
+              if(serialized.length<=1000000) writeRaw(primaryKey,serialized);
+              else remove(primaryKey);
+              try{options.onCommitted?.(serialized);}catch{}
+              return true;
+            }
+            // No false success if both persistence or concurrency checks fail.
+            // Optional small local-only emergency copy, never shared primary.
+            if(options.emergencyKey && serialized.length<=1000000) writeRaw(options.emergencyKey,serialized);
+            try{options.onFailure?.();}catch{}
+            return false;
+          });
+          return true; // accepted for writing, NOT a durable acknowledgement
+        }
         const previous=readRaw(primaryKey);
 
         if(previous && previous!==serialized){
@@ -122,12 +154,18 @@
         }
       },
 
+      flush(){return pending;},
+      isAsync:idbPrimary,
+      committedSnapshot:()=>committedLatest,
+      acceptDurableSnapshot(serialized){latest=serialized;committedLatest=serialized;},
       async resetAll(){
+        if(!await pending || !await clearRecoverySnapshot()) return false;
+        latest=null; committedLatest=null;
         remove(primaryKey);
         remove(backupKey);
         remove(preImportKey);
         if(legacyKey) remove(legacyKey);
-        return clearRecoverySnapshot();
+        return true;
       },
 
       readRecoverySnapshot(){
