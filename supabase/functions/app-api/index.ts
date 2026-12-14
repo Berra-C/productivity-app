@@ -9,6 +9,9 @@ const SESSION_DAYS=90;
 const encoder=new TextEncoder();
 const cors={
   'access-control-allow-origin':'*',
+  'access-control-max-age':'600',
+  'cache-control':'no-store',
+  'x-content-type-options':'nosniff',
   'access-control-allow-headers':'authorization, x-client-info, apikey, content-type',
   'access-control-allow-methods':'POST, OPTIONS',
   'content-type':'application/json; charset=utf-8'
@@ -79,7 +82,7 @@ async function remove(path:string){ const {res,body}=await rest(path,{method:'DE
 
 const usernamePrefixes=['NOVA','ORBIT','CEDAR','EMBER','ATLAS','LUMEN','AURORA','COMET','FERN','RIVER','PIXEL','SOLAR','MINT','VIOLET','ECHO','MAPLE'];
 const magicWords=['atlas','pusula','mercan','orman','yelken','kutup','lale','nehir','bulut','fener','kumsal','yildiz','toprak','marti','zeytin','ayva','kiraz','kozmos','dalga','safir','kehribar','limon','lavanta','ada'];
-function pick<T>(arr:T[]){ return arr[Math.floor(Math.random()*arr.length)]; }
+function pick<T>(arr:T[]){ const a=new Uint32Array(1); const limit=Math.floor(0x100000000/arr.length)*arr.length; do{crypto.getRandomValues(a);}while(a[0]>=limit);return arr[a[0]%arr.length]; }
 function randomCode(){ const a=new Uint32Array(1); crypto.getRandomValues(a); return String(100000+(a[0]%900000)); }
 function randomMagic(){ let a=pick(magicWords),b=pick(magicWords); while(a===b)b=pick(magicWords); return `${a}-${b}`; }
 async function uniqueUsername(){
@@ -398,6 +401,13 @@ async function handle(req:Request,body:any){
   if(!identity) return json({error:'Oturum geçersiz veya süresi dolmuş.'},401);
   const accountId=identity.account.id, username=String(identity.account.username).toUpperCase();
 
+  if(['sync-meta','sync-pull','sync-push'].includes(action) && Number(body.clientVersion)!==982) return json({error:'V98.2 istemci güncellemesi gerekli; kayıtlar değiştirilmedi.'},426);
+  if(['sync-meta','sync-pull','sync-push','telemetry-batch'].includes(action)){
+    const limited=await rest('rpc/app_v98_allow_request',{method:'POST',body:JSON.stringify({p_account:accountId,p_action:action})});
+    if(!limited.res.ok) return json({error:'İstek koruması yapılandırılmadı; V98 SQL migration gerekli.'},503);
+    if(limited.body!==true) return new Response(JSON.stringify({error:'Çok fazla istek. Daha sonra tekrar dene.'}),{status:429,headers:{...cors,'retry-after':'60'}});
+  }
+
   if(action==='telemetry-batch'){
     const rawEvents=Array.isArray(body.events)?body.events.slice(0,25):[];
     const appVersion=/^v?\d{1,6}(?:[.-][a-z0-9_-]+)?$/i.test(String(body.appVersion||''))
@@ -431,30 +441,41 @@ async function handle(req:Request,body:any){
   }
   if(action==='sync-meta'){
     const rows=await select(`app_states?select=revision,updated_at&account_id=eq.${accountId}&limit=1`),row=rows[0]||null;
-    return json({accountId,username,exists:!!row,revision:Number(row?.revision||0),updatedAt:row?.updated_at||null});
+    return json({accountId,username,exists:!!row,revision:Number(row?.revision||0),updatedAt:row?.updated_at||null,apiVersion:982});
   }
   if(action==='sync-pull'){
     const rows=await select(`app_states?select=state,revision,updated_at&account_id=eq.${accountId}&limit=1`),row=rows[0]||null;
     return json({accountId,username,state:row?.state||null,revision:Number(row?.revision||0),updatedAt:row?.updated_at||null});
   }
   if(action==='sync-push'){
-    const expected=Math.max(0,Number(body.expectedRevision)||0); const state=body.state;
-    if(!state||typeof state!=='object'||Array.isArray(state)) return json({error:'Geçersiz uygulama verisi.'},400);
-    const serialized=JSON.stringify(state); if(serialized.length>5_000_000) return json({error:'Bulut verisi 5 MB sınırını aşıyor.'},413);
+    const expected=Number(body.expectedRevision); const state=body.state;
+    if(!Number.isSafeInteger(expected)||expected<0) return json({error:'Geçersiz veri sürümü.'},400);
+    if(!validState(state)) return json({error:'Geçersiz uygulama verisi.'},400);
+    // Idempotent cleanup for old inflated snapshots even if submitted by another client.
+    if(Array.isArray(state.badgeUnlockLog)){const seen=new Set<string>();state.badgeUnlockLog=state.badgeUnlockLog.filter((b:any)=>{const key=JSON.stringify([b.icon,b.label,b.category,b.at]);if(seen.has(key))return false;seen.add(key);return true;});}
+    const serialized=JSON.stringify(state); if(encoder.encode(serialized).length>5_000_000) return json({error:'Bulut verisi 5 MB sınırını aşıyor.'},413);
     const next=expected+1;
 
     if(expected>0){
-      const rows=await patch(`app_states?account_id=eq.${accountId}&revision=eq.${expected}`,{state,revision:next,updated_at:nowIso()});
+      const readCurrent=async()=> (await select(`app_states?select=state,revision,updated_at&account_id=eq.${accountId}&limit=1`))[0]||null;
+      const conflict=(row:any,protectedData=false)=>json({
+        error:protectedData?'Bulut verisi korundu: eksik veya çakışan kayıtlar var.': 'Bulut verisi başka bir cihazda değişmiş.',
+        code:protectedData?'data_loss_protected':'revision_conflict',
+        state:row?.state||null,revision:Number(row?.revision||0),updatedAt:row?.updated_at||null
+      },409);
+      const current=await readCurrent();
+      if(!current || Number(current.revision)!==expected) return conflict(current);
+      // Refuse to overwrite unreadable data, even if the revision matches.
+      if(!current.state || typeof current.state!=='object' || Array.isArray(current.state))return json({error:'Bulut kaydı doğrulanamadı; değiştirilmedi.',code:'data_loss_protected'},422);
+      if(syncDataLoss(current.state,state))return conflict(current,true);
+      const rows=await patch(`app_states?select=revision,updated_at&account_id=eq.${accountId}&revision=eq.${expected}`,{state,revision:next,updated_at:nowIso()});
       if(rows.length) return json({revision:Number(rows[0].revision),updatedAt:rows[0].updated_at});
-
-      // Conflict is the exceptional path. Fetch the full state only now so the
-      // client can merge safely; normal pushes never download the existing state.
-      const fresh=(await select(`app_states?select=state,revision,updated_at&account_id=eq.${accountId}&limit=1`))[0]||null;
-      return json({error:'Bulut verisi başka bir cihazda değişmiş.',state:fresh?.state||null,revision:Number(fresh?.revision||0),updatedAt:fresh?.updated_at||null},409);
+      // A concurrent write after our read cannot pass the revision predicate.
+      return conflict(await readCurrent());
     }
 
     try{
-      const rows=await insert('app_states',{account_id:accountId,state,revision:1,updated_at:nowIso()});
+      const rows=await insert('app_states?select=revision,updated_at',{account_id:accountId,state,revision:1,updated_at:nowIso()});
       return json({revision:Number(rows[0].revision),updatedAt:rows[0].updated_at});
     }catch(error){
       const fresh=(await select(`app_states?select=state,revision,updated_at&account_id=eq.${accountId}&limit=1`))[0]||null;
@@ -464,10 +485,124 @@ async function handle(req:Request,body:any){
   return json({error:'Bilinmeyen işlem.'},400);
 }
 
+// V98.2: check persisted state before every replacement, including matching revisions.
+// The same timing/deletion rules as the browser guard apply. No client-supplied
+// confirmation flag can bypass this check. The following PATCH still uses CAS.
+function syncDataLoss(previous:any,candidate:any):boolean {
+  const timestamp=(v:any)=>Number.isFinite(Number(v))?Number(v):(Date.parse(v||'')||0);
+  const freshness=(s:any)=>Math.max(0,...['updatedAt','completedAt','endedAt','doneAt','createdAt','startedAt'].map(k=>timestamp(s?.[k])));
+  const intervals=(s:any)=>Array.isArray(s?.workIntervals)?s.workIntervals:[];
+  const duration=(s:any)=>{
+    const closed=intervals(s).filter((x:any)=>x&&Number.isFinite(Number(x.start))&&x.end!=null&&Number.isFinite(Number(x.end))&&Number(x.end)>Number(x.start));
+    return closed.length?closed.reduce((n:number,x:any)=>n+Math.floor((Number(x.end)-Number(x.start))/1000),0):Math.max(0,Math.round(Number(s?.duration)||0));
+  };
+  const explicitEdit=(next:any,old:any)=>timestamp(next?.timingEditedAt)>0&&timestamp(next?.timingEditedAt)>timestamp(old?.timingEditedAt)&&timestamp(next?.timingEditedAt)>=freshness(old);
+  const losesIntervals=(old:any,next:any)=>{
+    const closed=(s:any)=>intervals(s).filter((x:any)=>x&&!x.legacyApprox&&Number.isFinite(Number(x.start))&&x.end!=null&&Number.isFinite(Number(x.end))&&Number(x.end)>Number(x.start));
+    const parts=closed(next).slice().sort((a:any,b:any)=>Number(a.start)-Number(b.start));
+    for(const x of closed(old)){
+      let cursor=Number(x.start);
+      for(const part of parts){
+        if(Number(part.end)<=cursor) continue;
+        if(Number(part.start)>cursor+1000) break;
+        cursor=Math.max(cursor,Number(part.end));
+        if(cursor>=Number(x.end)-1000) break;
+      }
+      if(cursor<Number(x.end)-1000) return true;
+    }
+    return false;
+  };
+  const list=(s:any,kind:string):any[]=>kind==='sessions'?Object.values(s?.sessionLog||{}).flat():s?.[kind]||[];
+  const deleted=(kind:string,item:any)=>Number(candidate?.tombstones?.[kind]?.[item.id])>0&&Number(candidate.tombstones[kind][item.id])>=freshness(item);
+  const nextSessions=new Map(list(candidate,'sessions').filter(x=>x?.id).map(x=>[x.id,x]));
+  for(const kind of ['sessions','tasks','events']){
+    const incoming=list(candidate,kind);
+    const byId=new Map(incoming.filter(x=>x?.id).map(x=>[x.id,x]));
+    // Legacy records without IDs cannot safely be deleted implicitly. Require a
+    // matching payload (ignoring the ID assigned by migration), or stop safely.
+    const withoutId=(x:any)=>{const {id,...rest}=x;return canonicalJSON(rest);};
+    let legacyCounts:Map<string,number>|undefined;
+    for(const item of list(previous,kind)){
+      if(!item || typeof item!=='object') return true;
+      if(!item.id){
+        if(!legacyCounts){legacyCounts=new Map();for(const x of incoming){const k=withoutId(x);legacyCounts.set(k,(legacyCounts.get(k)||0)+1);}}
+        const k=withoutId(item),n=legacyCounts.get(k)||0;if(!n)return true;legacyCounts.set(k,n-1);continue;
+      }
+      const next=byId.get(item.id);
+      if(!next&&!deleted(kind,item)) return true;
+      if(kind==='sessions'&&next&&(duration(next)<duration(item)||losesIntervals(item,next))&&!explicitEdit(next,item))return true;
+    }
+  }
+  for(const [date,day] of Object.entries(previous?.days||{}) as [string,any][]){
+    let seconds=0,count=0;
+    for(const item of previous?.sessionLog?.[date]||[]){
+      const next=nextSessions.get(item.id);
+      if(!next&&deleted('sessions',item)){seconds+=duration(item);count++;}
+      else if(next&&explicitEdit(next,item))seconds+=Math.max(0,duration(item)-duration(next));
+    }
+    const next=candidate?.days?.[date]||{};
+    if((Number(day?.workSeconds)||0)-(Number(next.workSeconds)||0)>seconds || (Number(day?.sessions)||0)-(Number(next.sessions)||0)>count)return true;
+  }
+  const badge=(x:any)=>JSON.stringify([x?.icon,x?.label,x?.category,x?.at]);
+  const tree=(x:any)=>JSON.stringify([x?.treeNumber,x?.species,x?.emoji,x?.completedAt]);
+  for(const [kind,key] of [['badgeUnlockLog',badge],['collection',tree]] as [string,(x:any)=>string][]){
+    const incoming=new Set(list(candidate,kind).map(key));
+    if(list(previous,kind).some(x=>!incoming.has(key(x))))return true;
+  }
+  return false;
+}
+function canonicalJSON(value:any):string {
+  if(Array.isArray(value)) return '['+value.map(canonicalJSON).join(',')+']';
+  if(value!==null&&typeof value==='object') return '{'+Object.keys(value).sort().map(k=>JSON.stringify(k)+':'+canonicalJSON(value[k])).join(',')+'}';
+  return JSON.stringify(value);
+}
+
+function validState(state:any){
+  const record=(v:any)=>v!==null&&typeof v==='object'&&!Array.isArray(v);
+  if(!record(state)||!record(state.days)||typeof state.totalResists!=='number'||typeof state.treeProgress!=='number') return false;
+  let nodes=0;
+  function safe(v:any,depth=0):boolean{
+    if(++nodes>1000000||depth>32) return false;
+    if(v===null||typeof v==='boolean') return true;
+    if(typeof v==='number') return Number.isFinite(v);
+    if(typeof v==='string') return v.length<=100000;
+    if(typeof v!=='object') return false;
+    return Object.entries(v).every(([k,value])=>!['__proto__','constructor','prototype'].includes(k)&&k.length<=500&&safe(value,depth+1));
+  }
+  if(!Object.entries(state.days).every(([k,v])=>/^\d{4}-\d{2}-\d{2}$/.test(k)&&record(v))) return false;
+  const list=(v:any)=>Array.isArray(v)&&v.every(record);
+  for(const key of ['tasks','events','taskTags','collection','badgeUnlockLog']) if(state[key]!==undefined&&!list(state[key])) return false;
+  if(state.sessionLog!==undefined&&(!record(state.sessionLog)||!Object.entries(state.sessionLog).every(([k,v])=>/^\d{4}-\d{2}-\d{2}$/.test(k)&&list(v)))) return false;
+  for(const v of [...(state.tasks||[]),...(state.events||[]),...(state.taskTags||[]),...Object.values(state.sessionLog||{}).flat()] as any[]){
+    if(v.id!=null&&(typeof v.id!=='string'||! /^[a-zA-Z0-9_.:@+-]{1,200}$/.test(v.id))) return false;
+  }
+  return safe(state);
+}
+async function boundedJson(req:Request){
+  const limit=5_100_000;
+  if(Number(req.headers.get('content-length')||0)>limit) throw new RangeError('body_too_large');
+  const reader=req.body?.getReader();
+  if(!reader) throw new SyntaxError('missing_body');
+  const chunks:Uint8Array[]=[];let size=0;
+  while(true){const {done,value}=await reader.read();if(done) break;size+=value.byteLength;if(size>limit){await reader.cancel();throw new RangeError('body_too_large');}chunks.push(value);}
+  const bytes=new Uint8Array(size);let offset=0;for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.byteLength;}
+  return JSON.parse(new TextDecoder().decode(bytes));
+}
+const allowedOrigins=new Set((Deno.env.get('APP_ALLOWED_ORIGINS')||'https://berra-c.github.io').split(',').map(s=>s.trim()).filter(Boolean));
 Deno.serve(async req=>{
-  if(req.method==='OPTIONS') return new Response('ok',{headers:cors});
-  if(req.method!=='POST') return json({error:'Method not allowed'},405);
-  if(!SUPABASE_URL||!SERVICE_KEY) return json({error:'Sunucu yapılandırması eksik.'},500);
-  try{ const body=await req.json(); return await handle(req,body); }
-  catch(error){ console.error(error); return json({error:'Sunucu işlemi tamamlanamadı.'},500); }
+  const origin=req.headers.get('origin');
+  function respond(res:Response){
+    const headers=new Headers(res.headers);headers.delete('access-control-allow-origin');headers.set('vary','Origin');
+    if(origin&&allowedOrigins.has(origin)) headers.set('access-control-allow-origin',origin);
+    return new Response(res.body,{status:res.status,headers});
+  }
+  if(origin&&!allowedOrigins.has(origin)) return respond(json({error:'İzin verilmeyen kaynak.'},403));
+  if(req.method==='OPTIONS') return respond(new Response('ok',{headers:cors}));
+  if(req.method!=='POST') return respond(json({error:'Method not allowed'},405));
+  if(!SUPABASE_URL||!SERVICE_KEY) return respond(json({error:'Sunucu yapılandırması eksik.'},500));
+  let body:any;
+  try{body=await boundedJson(req);}catch(error){return respond(json({error:error instanceof RangeError?'İstek çok büyük.':'Geçersiz JSON.'},error instanceof RangeError?413:400));}
+  if(!body||typeof body!=='object'||Array.isArray(body)||typeof body.action!=='string') return respond(json({error:'Geçersiz istek.'},400));
+  try{ const res=await handle(req,body); if(res.status>=400) console.warn(JSON.stringify({action:/^[a-z-]{1,40}$/.test(body.action)?body.action:'invalid',status:res.status})); return respond(res); }
+  catch(error){ console.error('app-api işlem hatası'); return respond(json({error:'Sunucu işlemi tamamlanamadı.'},500)); }
 });
