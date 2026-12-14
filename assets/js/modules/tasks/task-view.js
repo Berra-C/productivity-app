@@ -117,10 +117,10 @@
       : '';
 
     return '<div class="task-card'+(task.done?' completed':'')+(focus?.active?' task-focused':'')
-      +'" draggable="true" data-task-id="'+task.id+'"'+borderStyle+'>'
+      +'" draggable="true" data-task-id="'+escapeHtml(task.id)+'"'+borderStyle+'>'
       +'<span class="task-drag-handle" title="Sürükleyerek sırala">☰</span>'
       +'<button class="task-check'+(task.done?' done':'')
-      +'" data-action="toggle-task" data-id="'+task.id+'">'
+      +'" data-action="toggle-task" data-id="'+escapeHtml(task.id)+'">'
       +(task.done?'✓':'')+'</button>'
       +'<div class="task-card-body">'
       +'<div class="task-text'+(task.done?' done':'')+'">'
@@ -130,11 +130,11 @@
         : '')
       +(!task.done && !focus?.active
         ? '<button class="task-focus-btn" data-action="focus-task" data-id="'
-          +task.id+'" title="Bu görev için çalışma oturumu başlat">▶ Odaklan</button>'
+          +escapeHtml(task.id)+'" title="Bu görev için çalışma oturumu başlat">▶ Odaklan</button>'
         : '')
-      +'<button class="task-del" data-action="edit-task" data-id="'+task.id
+      +'<button class="task-del" data-action="edit-task" data-id="'+escapeHtml(task.id)
       +'" aria-label="Görevi düzenle" title="Görevi düzenle">✎</button>'
-      +'<button class="task-del" data-action="delete-task" data-id="'+task.id
+      +'<button class="task-del" data-action="delete-task" data-id="'+escapeHtml(task.id)
       +'" aria-label="Görevi sil">✕</button>'
       +'</div>';
   }
