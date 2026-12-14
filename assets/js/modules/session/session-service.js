@@ -244,6 +244,7 @@
       session.endedAt=end;
       session.duration=total;
       session.updatedAt=now();
+      session.timingEditedAt=session.updatedAt;
 
       return {ok:true,total,intervals:merged};
     }
