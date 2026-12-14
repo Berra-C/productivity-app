@@ -117,7 +117,7 @@ function event(accountId,eventName,at,properties={},version='v95'){
     assert(html.includes(`id="${id}"`),`admin.html missing ${id}`);
     assert(adminJs.includes(`$('${id}')`),`admin.js missing ${id} renderer`);
   }
-  assert(html.includes('assets/js/admin.js?v=95'),'admin asset version v95');
+  assert(html.includes('assets/js/admin.js?v=982'),'admin asset version v98.2');
 
   // Migration/security contracts.
   const migration=fs.readFileSync(path.join(root,'supabase/migrations/003_product_analytics.sql'),'utf8');
