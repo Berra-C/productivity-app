@@ -358,6 +358,7 @@ function browserStubs(){
     });
 
     await cdp.evaluate(browserStubs());
+    await cdp.evaluate(`(${require('./test-indexeddb-fixture').installTestIndexedDB.toString()})(window)`);
 
     const productionScripts=[
       'assets/js/app.js',
@@ -442,7 +443,7 @@ function browserStubs(){
     // Browser integration must also persist the mutation through the real
     // StateWriter/StatePersistence path (Storage itself is in-memory here).
     const persistedAfterTask=await cdp.evaluate(`
-      localStorage.getItem('direncAgaci_v2')
+      (async()=>{await window.__APP_CLOUD_BRIDGE__.flushLocal();return (await window.__TEST_STORAGE__.readIndexedDBSnapshot())?.payload;})()
     `);
 
     if(!persistedAfterTask){
@@ -589,7 +590,7 @@ function browserStubs(){
     );
 
     const persistedAfterSession=await cdp.evaluate(`
-      localStorage.getItem('direncAgaci_v2')
+      (async()=>{await window.__APP_CLOUD_BRIDGE__.flushLocal();return (await window.__TEST_STORAGE__.readIndexedDBSnapshot())?.payload;})()
     `);
 
     if(!persistedAfterSession){
@@ -641,7 +642,7 @@ function browserStubs(){
 
     const persistedAfterDelete=JSON.parse(
       await cdp.evaluate(`
-        localStorage.getItem('direncAgaci_v2')
+        (async()=>{await window.__APP_CLOUD_BRIDGE__.flushLocal();return (await window.__TEST_STORAGE__.readIndexedDBSnapshot())?.payload;})()
       `)
     );
 
@@ -861,7 +862,7 @@ function browserStubs(){
     );
 
     const persistedFocusState=JSON.parse(
-      await cdp.evaluate(`localStorage.getItem('direncAgaci_v2')`)
+      await cdp.evaluate(`(async()=>{await window.__APP_CLOUD_BRIDGE__.flushLocal();return (await window.__TEST_STORAGE__.readIndexedDBSnapshot())?.payload;})()`)
     );
     const persistedFocusTask=persistedFocusState.tasks.find(
       task=>task.id===focusTaskId
