@@ -51,14 +51,14 @@
 
       return '<div class="todo-item">'
         +'<button class="todo-check'+(todo.done?' done':'')
-        +'" data-action="toggle-todo" data-id="'+session.id
-        +'" data-todo="'+todo.id
+        +'" data-action="toggle-todo" data-id="'+escapeHtml(session.id)
+        +'" data-todo="'+escapeHtml(todo.id)
         +'" data-tooltip="'+label+'" aria-label="'+label+'">'
         +(todo.done?'✓':'')+'</button>'
         +'<span class="todo-text'+(todo.done?' done':'')+'">'
         +escapeHtml(todo.text)+'</span>'
         +'<button class="todo-del" data-action="delete-todo" data-id="'
-        +session.id+'" data-todo="'+todo.id
+        +escapeHtml(session.id)+'" data-todo="'+escapeHtml(todo.id)
         +'" data-tooltip="Bu oturum görevini sil" aria-label="Oturum görevini sil">✕</button>'
         +'</div>';
     }).join('');
@@ -136,10 +136,10 @@
 
       const subjectEdit=isCurrent
         ? '<button class="session-subject-edit" data-action="edit-subject" data-id="'
-          +session.id+'" data-tooltip="Bu oturumun ders veya konu bilgisini değiştir">'
+          +escapeHtml(session.id)+'" data-tooltip="Bu oturumun ders veya konu bilgisini değiştir">'
           +(hasSubject?'Değiştir':'＋ Ders / konu ekle')+'</button>'
           +'<button class="session-subject-edit" data-action="manage-subjects" data-id="'
-          +session.id+'" data-tooltip="Kaydedilmiş ders / konu önerilerini yönet">⚙ Konular</button>'
+          +escapeHtml(session.id)+'" data-tooltip="Kaydedilmiş ders / konu önerilerini yönet">⚙ Konular</button>'
         : '';
 
       if(!isCurrent && !historyHeadingPrinted && hasCurrent){
@@ -156,7 +156,7 @@
       const canRate=!isCurrent && liveDuration>=300;
       const productivityRatingHtml=canRate
         ? '<button class="session-productivity-rating'+(hasProductivityRating?' rated':'')+'" data-action="rate-session" data-id="'
-          +session.id+'" data-tooltip="Bu oturuma verdiğin kişisel verim puanını '+(hasProductivityRating?'değiştir':'ekle')+'">'
+          +escapeHtml(session.id)+'" data-tooltip="Bu oturuma verdiğin kişisel verim puanını '+(hasProductivityRating?'değiştir':'ekle')+'">'
           +(hasProductivityRating?'Verim '+productivityRating+'/5':'Verimi puanla')+'</button>'
         : (hasProductivityRating
           ? '<span class="session-productivity-rating rated">Verim '+productivityRating+'/5</span>'
@@ -179,18 +179,18 @@
         +(isPaused?' paused':'')
         +(isCurrent?' current':'')
         +(session.hidden?' hidden-session':'')
-        +'" data-id="'+session.id+'">'
+        +'" data-id="'+escapeHtml(session.id)+'">'
 
         +(!isCurrent && !session.hidden
           ? '<button class="session-time-edit-btn" data-action="edit-session-time" data-id="'
-            +session.id+'" data-tooltip="Oturumun başlangıç ve bitiş saatini düzelt. Örn. açık unuttuysan gerçek bitiş saatini yazabilirsin." aria-label="Oturum başlangıç ve bitiş saatlerini düzenle">🕒</button>'
+            +escapeHtml(session.id)+'" data-tooltip="Oturumun başlangıç ve bitiş saatini düzelt. Örn. açık unuttuysan gerçek bitiş saatini yazabilirsin." aria-label="Oturum başlangıç ve bitiş saatlerini düzenle">🕒</button>'
             +'<button class="session-delete-btn" data-action="delete-session" data-id="'
-            +session.id+'" data-tooltip="Bu oturumu geçmişten sil" aria-label="Oturumu sil">🗑</button>'
+            +escapeHtml(session.id)+'" data-tooltip="Bu oturumu geçmişten sil" aria-label="Oturumu sil">🗑</button>'
           : '')
 
         +(session.hidden
           ? '<button class="session-restore-btn" data-action="restore-session" data-id="'
-            +session.id+'" data-tooltip="Gizlenen oturumu yeniden görünür yap">Geri Göster</button>'
+            +escapeHtml(session.id)+'" data-tooltip="Gizlenen oturumu yeniden görünür yap">Geri Göster</button>'
           : '')
 
         +(isCurrent
@@ -199,14 +199,14 @@
             +'">'+(isTicking?'▶ ŞU ANKİ OTURUM':'⏸ ŞU ANKİ OTURUM')+'</div>'
           : '')
 
-        +'<div class="session-head" data-action="toggle" data-id="'+session.id
+        +'<div class="session-head" data-action="toggle" data-id="'+escapeHtml(session.id)
         +'" data-tooltip="'+(expanded?'Oturum ayrıntılarını kapat':'Oturum görevlerini ve ayrıntılarını aç')+'">'
         +'<span class="chevron" aria-hidden="true">'+(expanded?'▾':'▸')+'</span>'
         +'<span class="session-name">'+escapeHtml(session.name)
         +(isTicking?' <span class="live-dot">●</span>':'')
         +(isPaused?' <span class="paused-tag">⏸ Duraklatıldı</span>':'')
         +'</span>'
-        +'<button class="session-edit" data-action="rename" data-id="'+session.id
+        +'<button class="session-edit" data-action="rename" data-id="'+escapeHtml(session.id)
         +'" data-tooltip="Oturumun adını değiştir" aria-label="Oturum adını değiştir">✏️</button>'
         +'<span class="session-meta">'
         +(timeRange
@@ -234,7 +234,7 @@
           ? '<div class="session-body">'+todosHtml
             +'<div class="todo-add-row"><input type="text" class="todo-input" placeholder="Yeni görev ekle..." aria-label="Oturuma yeni görev ekle" />'
             +'<button class="todo-add-btn" data-action="add-todo" data-id="'
-            +session.id+'" data-tooltip="Yazdığın görevi bu oturuma ekle" aria-label="Oturuma görevi ekle">+</button></div></div>'
+            +escapeHtml(session.id)+'" data-tooltip="Yazdığın görevi bu oturuma ekle" aria-label="Oturuma görevi ekle">+</button></div></div>'
           : '')
 
         +'</div>';
