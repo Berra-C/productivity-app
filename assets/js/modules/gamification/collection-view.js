@@ -10,6 +10,7 @@
       speciesPoolSize=0,
       growthStage={emoji:'🌱'},
       speciesColors={},
+      escapeHtml=value=>String(value).replace(/[&<>"']/g,ch=>({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[ch])),
       displayDate=value=>String(value)
     }=options;
 
@@ -18,9 +19,9 @@
     const progressPercent=Math.min(100,progress/goal*100);
 
     let html='<div class="tree-progress-card">'
-      +'<div class="tp-emoji">'+growthStage.emoji+'</div>'
+      +'<div class="tp-emoji">'+escapeHtml(growthStage.emoji)+'</div>'
       +'<div class="tp-info">'
-      +'<div class="tp-title">Ağaç #'+treeNumber+' büyüyor</div>'
+      +'<div class="tp-title">Ağaç #'+escapeHtml(treeNumber)+' büyüyor</div>'
       +'<div class="tp-bar"><div class="tp-fill" style="width:'+progressPercent+'%"></div></div>'
       +'<div class="tp-caption">'+Math.round(progress)+' / '+goal
       +' büyüme puanı — tür tamamlanınca belli olacak 🌱</div>'
@@ -55,9 +56,9 @@
       html+='<div class="tree-card" style="--accent:'+colors.accent
         +';--accent-bg:'+colors.bg
         +';animation-delay:'+(index*0.04)+'s">'
-        +'<span class="badge-num">Ağaç #'+item.treeNumber+'</span>'
-        +'<div class="emoji">'+item.emoji+'</div>'
-        +'<div class="species">'+item.species+'</div>'
+        +'<span class="badge-num">Ağaç #'+escapeHtml(item.treeNumber)+'</span>'
+        +'<div class="emoji">'+escapeHtml(item.emoji)+'</div>'
+        +'<div class="species">'+escapeHtml(item.species)+'</div>'
         +'<div class="date">'+displayDate(new Date(item.completedAt))+'</div>'
         +'</div>';
     });
