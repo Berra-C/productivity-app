@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'v127';
+const CACHE_VERSION = 'v130';
 const STATIC_CACHE = `productivity-static-${CACHE_VERSION}`;
 const RUNTIME_CACHE = `productivity-runtime-${CACHE_VERSION}`;
 const CDN_CACHE = `productivity-cdn-${CACHE_VERSION}`;
@@ -35,7 +35,7 @@ self.addEventListener('activate', event => {
   const allowed = new Set([STATIC_CACHE, RUNTIME_CACHE, CDN_CACHE]);
   event.waitUntil(
     caches.keys()
-      .then(keys => Promise.all(keys.filter(key => !allowed.has(key)).map(key => caches.delete(key))))
+      .then(keys => Promise.all(keys.filter(key => key.startsWith('productivity-') && !allowed.has(key)).map(key => caches.delete(key))))
       .then(() => self.clients.claim())
   );
 });
@@ -43,14 +43,12 @@ self.addEventListener('activate', event => {
 async function networkFirstNavigation(request) {
   try {
     const response = await fetch(request, { cache: 'no-store' });
-    if (response && response.ok) {
+    if (response && response.ok && !new URL(request.url).pathname.endsWith('/admin.html')) {
       const cache = await caches.open(RUNTIME_CACHE);
       cache.put(request, response.clone()).catch(() => {});
     }
     return response;
   } catch (_) {
-    const cached = await caches.match(request);
-    if (cached) return cached;
     const url = new URL(request.url);
     if (url.pathname.endsWith('/admin.html')) {
       return new Response('Admin page is unavailable offline.', {
@@ -58,6 +56,7 @@ async function networkFirstNavigation(request) {
         headers: { 'content-type': 'text/plain; charset=utf-8' }
       });
     }
+    const cached=await caches.match(request);if(cached) return cached;
     return (await caches.match('./index.html')) || (await caches.match('./'));
   }
 }
@@ -119,6 +118,9 @@ self.addEventListener('fetch', event => {
 
   const url = new URL(request.url);
 
+  if (url.pathname.endsWith('/admin.html') || url.pathname.endsWith('/assets/js/admin.js')) {
+    event.respondWith(fetch(request,{cache:'no-store'}).catch(()=>new Response('Admin çevrimdışı kullanılamaz.',{status:503})));return;
+  }
   if (request.mode === 'navigate') {
     event.respondWith(networkFirstNavigation(request));
     return;
