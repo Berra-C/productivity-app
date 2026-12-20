@@ -42,7 +42,7 @@
   h1.title{ font-family:'Fraunces', serif; font-size:19px; font-weight:700; text-align:center; margin:0; letter-spacing:.01em; }
   .header-icons{ position:absolute; right:0; top:50%; transform:translateY(-50%); display:flex; gap:6px; }
   .icon-btn{ background:var(--bg-panel); border:1px solid rgba(116,217,159,0.15); color:var(--paper-dim); width:34px;height:34px;border-radius:10px; cursor:pointer; font-size:15px; transition:all .18s ease; }
-  .icon-btn:hover{ color:var(--paper); border-color:rgba(116,217,159,0.4); transform:scale(1.08); }
+  .icon-btn:hover{ color:var(--paper); transform:scale(1.08); }
   .icon-btn:active{ transform:scale(0.92); }
   .icon-btn.on{ border-color:rgba(255,183,3,0.4); color:var(--gold); }
 
@@ -94,26 +94,25 @@
 
   .flash-overlay{ position:fixed; inset:0; pointer-events:none; background:radial-gradient(circle at 50% 25%, rgba(255,183,3,0.4), transparent 60%); opacity:0; z-index:50; }
 
-  .focus-overlay{ position:fixed; inset:0; z-index:90; display:none; flex-direction:column; align-items:center; justify-content:center; background:radial-gradient(ellipse 80% 60% at 50% 0%, #163b32 0%, transparent 60%), var(--bg-deep); }
+  .focus-overlay{ inset:0; z-index:90; display:none; flex-direction:column; align-items:center; justify-content:center; background:radial-gradient(ellipse 80% 60% at 50% 0%, #163b32 0%, transparent 60%), var(--bg-deep); }
   .focus-overlay.show{ display:flex; }
-  .focus-close{ position:absolute; top:20px; right:20px; background:rgba(255,255,255,0.06); border:1px solid rgba(255,255,255,0.12); color:var(--paper-dim); width:38px; height:38px; border-radius:12px; cursor:pointer; font-size:16px; }
-  .focus-close:hover{ color:var(--paper); background:rgba(255,255,255,0.12); }
-  .focus-content{ display:flex; flex-direction:column; align-items:center; gap:10px; padding:20px; max-width:360px; }
-  .focus-task{ font-size:14px; color:var(--moss-bright); font-weight:600; min-height:18px; text-align:center; }
-  .focus-label{ font-size:11px; color:var(--muted); text-transform:uppercase; letter-spacing:.08em; margin-top:4px; }
+  .focus-close{ border:1px solid rgba(255,255,255,0.12); color:var(--paper-dim); cursor:pointer; }
+  .focus-close:hover{ color:var(--paper); }
+  .focus-content{ display:flex; flex-direction:column; align-items:center; }
+  .focus-task{ color:var(--moss-bright); }
+  .focus-label{ color:var(--muted); text-transform:uppercase; }
 
-  .flip-clock{ display:flex; align-items:center; gap:3px; margin:10px 0; perspective:400px; }
-  .flip-digit{ position:relative; width:38px; height:44px; perspective:300px; }
+  .flip-clock{ gap:3px; margin:10px 0; }
+  .flip-digit{ width:38px; height:44px; }
   .flip-digit span{
-    display:flex; align-items:center; justify-content:center;
     position:absolute; inset:0;
     background:linear-gradient(180deg, #1c3d34, #0e241f);
     border-radius:6px;
-    font-family:'IBM Plex Mono', monospace; font-weight:700; font-size:32px; color:var(--paper);
+    font-family:'IBM Plex Mono', monospace; font-size:32px; color:var(--paper);
     box-shadow:0 3px 8px rgba(0,0,0,0.4), inset 0 1px 0 rgba(255,255,255,0.06);
     transform-style:preserve-3d;
   }
-  .flip-digit::after{ content:''; position:absolute; top:50%; left:2px; right:2px; height:1px; background:rgba(0,0,0,0.45); z-index:2; transform:translateY(-0.5px); }
+  .flip-digit::after{ background:rgba(0,0,0,0.45); transform:translateY(-0.5px); }
   .flip-digit.flipping span{ animation:digit-flip .32s ease; }
   @keyframes digit-flip{
     0%{ transform:rotateX(0deg); }
@@ -121,7 +120,7 @@
     51%{ transform:rotateX(90deg); }
     100%{ transform:rotateX(0deg); }
   }
-  .flip-colon{ font-family:'IBM Plex Mono', monospace; font-weight:700; font-size:28px; color:var(--paper-dim); padding:0 1px; }
+  .flip-colon{ font-family:'IBM Plex Mono', monospace; font-size:28px; color:var(--paper-dim); padding:0 1px; }
   .focus-sub{ font-size:12.5px; color:var(--paper-dim); font-style:italic; text-align:center; min-height:16px; margin-bottom:14px; }
   .flash-overlay.show{ animation:flash-pop .7s ease-out; }
   .flash-overlay.red{ background:radial-gradient(circle at 50% 30%, var(--red-glow), rgba(239,83,84,0.15) 45%, transparent 75%); }
@@ -155,7 +154,6 @@
   .daily-score-row{ text-align:center; font-size:10.5px; color:var(--paper-dim); margin-top:6px; font-family:'IBM Plex Mono', monospace; }
   .daily-score-row b, .daily-score-row span{ color:var(--gold); font-weight:700; }
   .goal-edit-btn{ font-size:11.5px; font-weight:600; color:var(--paper-dim); background:rgba(255,255,255,0.04); border:1px solid rgba(255,255,255,0.08); padding:5px 10px; border-radius:999px; cursor:pointer; transition:all .18s ease; }
-  .goal-edit-btn:hover{ color:var(--paper); border-color:rgba(116,217,159,0.35); }
   .goal-edit-btn:active{ transform:scale(0.95); }
   .goal-edit-btn .edit-pencil{ opacity:.6; font-size:10px; }
   .goal-mini-bar{ width:76px; height:4px; background:rgba(255,255,255,0.08); border-radius:3px; overflow:hidden; }
@@ -349,9 +347,9 @@
   .task-add-btn:active{ transform:scale(0.96); }
 
   .task-filter-row{ display:flex; gap:6px; flex-wrap:wrap; align-items:center; }
-  .task-filter{ border:1px solid rgba(255,255,255,.08); background:rgba(255,255,255,.035); color:var(--muted); border-radius:999px; padding:7px 11px; font-size:11px; font-weight:700; cursor:pointer; transition:.15s ease; }
-  .task-filter:hover{ background:rgba(255,255,255,.065); color:var(--paper); }
-  .task-filter.active{ color:#07130d; background:var(--moss); border-color:transparent; box-shadow:0 3px 10px rgba(116,217,159,.18); }
+  .task-filter{ border:1px solid rgba(255,255,255,.08); background:rgba(255,255,255,.035); color:var(--muted); transition:.15s ease; }
+  .task-filter:hover{ background:rgba(255,255,255,.065); }
+  .task-filter.active{ box-shadow:0 3px 10px rgba(116,217,159,.18); }
   .task-tag-select{ width:100%; border:1px solid rgba(255,255,255,.08); background:rgba(255,255,255,.035); color:var(--paper); border-radius:10px; padding:9px 10px; font-size:12px; outline:none; }
   .task-tag{ display:inline-flex; align-items:center; width:max-content; margin-top:6px; padding:3px 7px; border-radius:999px; font-size:9.5px; font-weight:800; letter-spacing:.02em; background:rgba(116,217,159,.10); color:var(--moss); border:1px solid rgba(116,217,159,.15); }
   .task-card.completed{ opacity:.48; border-left-color:rgba(255,255,255,.18); background:rgba(255,255,255,.02); }
@@ -360,8 +358,6 @@
   .task-list-tools{ display:flex; justify-content:space-between; align-items:center; gap:10px; margin:12px 0 4px; }
   .task-clear-done{ margin-left:auto; background:none; border:1px solid rgba(239,83,84,.22); color:#e68a8a; border-radius:9px; padding:7px 10px; font-size:10.5px; font-weight:700; cursor:pointer; }
   .task-clear-done:hover{ background:rgba(239,83,84,.08); border-color:rgba(239,83,84,.38); }
-
-  .task-filter{ flex:none; }
   .task-filter-row{ flex:1; min-width:0; }
   .task-tag-select option{ background:#10231d; color:var(--paper); }
   .task-tag-manager-btn{ background:rgba(255,255,255,.035); border:1px solid rgba(255,255,255,.09); color:var(--paper-dim); border-radius:9px; padding:7px 10px; font-size:10.5px; font-weight:700; cursor:pointer; white-space:nowrap; }
@@ -384,8 +380,8 @@
   .task-tag-delete{ border:none; background:transparent; color:#d98d8d; cursor:pointer; font-size:13px; line-height:1; padding:3px 5px; border-radius:6px; }
   .task-tag-delete:hover{ background:rgba(239,83,84,.1); color:#ffaaaa; }
   .task-filter-tag{ position:relative; overflow:hidden; }
-  .task-filter-tag::before{ content:''; width:6px; height:6px; border-radius:50%; background:var(--tag-color); display:inline-block; margin-right:5px; vertical-align:1px; }
-  .task-filter-tag.active{ background:color-mix(in srgb, var(--tag-color) 24%, transparent); color:var(--paper); border-color:color-mix(in srgb, var(--tag-color) 55%, transparent); box-shadow:none; }
+  .task-filter-tag::before{ content:''; width:6px; height:6px; border-radius:50%; background:var(--tag-color); margin-right:5px; vertical-align:1px; }
+  .task-filter-tag.active{ background:color-mix(in srgb, var(--tag-color) 24%, transparent); border-color:color-mix(in srgb, var(--tag-color) 55%, transparent); box-shadow:none; }
   .task-tag{ background:color-mix(in srgb, var(--tag-color) 13%, transparent); color:var(--tag-color); border-color:color-mix(in srgb, var(--tag-color) 28%, transparent); }
 
   .task-filter{ flex:1; background:var(--bg-panel); border:1px solid rgba(116,217,159,0.12); color:var(--paper-dim); font-size:12px; font-weight:600; padding:8px 4px; border-radius:10px; cursor:pointer; transition:all .18s ease; }
@@ -399,14 +395,14 @@
   .task-check{ width:20px; height:20px; border-radius:7px; border:1.5px solid rgba(255,255,255,0.28); background:rgba(255,255,255,0.03); cursor:pointer; flex-shrink:0; display:flex; align-items:center; justify-content:center; font-size:11.5px; font-weight:700; color:#08201a; margin-top:1px; transition:all .18s ease; }
   .task-check:hover{ border-color:rgba(116,217,159,0.6); background:rgba(116,217,159,0.1); }
   .task-check.done{ background:var(--moss-bright); border-color:var(--moss-bright); box-shadow:0 0 8px rgba(116,217,159,0.4); }
-  .task-card-body{ flex:1; min-width:0; }
+  .task-card-body{ flex:1; }
   .task-text{ font-size:13.5px; font-weight:500; color:var(--paper); word-break:break-word; line-height:1.4; }
   .task-text.done{ color:var(--muted); text-decoration:line-through; font-weight:400; }
   .task-due-badge{ display:inline-flex; align-items:center; margin-top:6px; font-size:10px; font-weight:600; font-family:'IBM Plex Mono', monospace; padding:3px 8px; border-radius:999px; background:rgba(255,255,255,0.07); color:var(--paper-dim); }
   .task-due-badge.overdue{ background:rgba(239,83,84,0.16); color:#ff9d9d; }
   .task-due-badge.today{ background:rgba(255,183,3,0.16); color:var(--gold); }
   .task-del{ background:none; border:none; color:var(--muted); cursor:pointer; font-size:14px; padding:4px 5px; flex-shrink:0; border-radius:6px; transition:all .15s ease; }
-  .task-del:hover{ color:var(--red); background:rgba(239,83,84,0.1); }
+  .task-del:hover{ color:var(--red); }
   .task-empty{ text-align:center; color:var(--paper-dim); font-size:13px; padding:30px 16px; background:var(--bg-panel); border-radius:14px; border:1px dashed rgba(116,217,159,0.2); }
 
   /* --- Takvim paneli --- */
@@ -639,10 +635,10 @@
   .empty-state{ text-align:center; color:var(--paper-dim); font-size:13px; padding:30px 16px; background:var(--bg-panel); border-radius:14px; border:1px dashed rgba(116,217,159,0.2); }
 
   /* --- Özet (haftalık rapor) --- */
-  #summaryContent{ display:flex; flex-direction:column; gap:14px; }
+  #summaryContent{ display:flex; flex-direction:column; }
   .summary-card{ background:var(--bg-panel); border:1px solid rgba(116,217,159,0.12); border-radius:16px; padding:16px; }
   .summary-title{ font-family:'Fraunces', serif; font-weight:600; font-size:12.5px; color:var(--paper-dim); margin-bottom:8px; text-transform:uppercase; letter-spacing:.05em; }
-  .summary-title-row{ display:flex; align-items:center; justify-content:space-between; margin-bottom:8px; }
+  .summary-title-row{ margin-bottom:8px; }
   .summary-title-row .summary-title{ margin-bottom:0; }
   .share-btn{ background:rgba(116,217,159,0.1); border:1px solid rgba(116,217,159,0.3); color:var(--moss-bright); font-size:11px; font-weight:600; padding:5px 10px; border-radius:8px; cursor:pointer; transition:all .18s ease; }
   .share-btn:hover{ background:rgba(116,217,159,0.2); }
@@ -661,9 +657,9 @@
   /* --- Toast --- */
   .toast{ position:fixed; top:22px; left:50%; transform:translateX(-50%) translateY(-20px); background:var(--gold); color:#2b1c00; padding:10px 18px; border-radius:10px; font-family:'Fraunces', serif; font-weight:700; font-size:14px; opacity:0; transition:all .35s cubic-bezier(.34,1.56,.64,1); box-shadow:0 10px 24px rgba(0,0,0,0.4); z-index:60; white-space:nowrap; max-width:90vw; text-align:center; }
   .toast.show{ opacity:1; transform:translateX(-50%) translateY(0); }
-  .toast.calm{ background:rgba(255,255,255,0.92); color:#0e241f; }
-  .toast.success{ background:var(--moss-bright); color:#08201a; }
-  .toast.error{ background:var(--red); color:#fff; }
+  .toast.calm{ color:#0e241f; }
+  .toast.success{ background:var(--moss-bright); }
+  .toast.error{ background:var(--red); }
 
   /* --- Modallar --- */
   .modal-backdrop{ position:fixed; inset:0; background:rgba(4,12,10,0.72); backdrop-filter:blur(2px); display:flex; align-items:center; justify-content:center; padding:20px; z-index:70; opacity:0; pointer-events:none; transition:opacity .2s ease; }
@@ -927,7 +923,6 @@
   }
   .focus-content{
     width:min(94vw, 620px);
-    max-width:none;
     gap:clamp(8px, 1.4vh, 14px);
     padding:clamp(18px, 4vw, 34px);
     border:1px solid rgba(116,217,159,.10);
@@ -937,17 +932,11 @@
   .focus-task{
     max-width:100%;
     font-size:clamp(13px, 2.2vw, 17px);
-    line-height:1.45;
   }
   .focus-label{
     font-size:clamp(9px, 1.5vw, 11px);
-    letter-spacing:.14em;
   }
   .flip-clock{
-    width:100%;
-    display:flex;
-    justify-content:center;
-    align-items:center;
     gap:clamp(3px, .8vw, 8px);
     margin:clamp(8px, 1.6vh, 15px) 0;
     perspective:900px;
@@ -957,16 +946,11 @@
     flex:0 1 clamp(34px, 9.5vw, 66px);
     width:clamp(34px, 9.5vw, 66px);
     height:clamp(50px, 13.8vw, 92px);
-    min-width:0;
-    perspective:600px;
     filter:drop-shadow(0 8px 12px rgba(0,0,0,.22));
   }
   .flip-digit span{
     border-radius:clamp(7px, 1.7vw, 12px);
     font-size:clamp(29px, 7vw, 54px);
-    font-weight:600;
-    letter-spacing:-.04em;
-    color:#f2f8f4;
     background:
       linear-gradient(180deg,
         rgba(33,73,62,.98) 0%,
@@ -981,16 +965,7 @@
     text-shadow:0 2px 10px rgba(0,0,0,.35);
   }
   .flip-digit::before{
-    content:'';
-    position:absolute;
-    left:5%;
-    right:5%;
-    top:50%;
-    height:1px;
-    z-index:3;
-    background:rgba(255,255,255,.045);
     box-shadow:0 1px 0 rgba(0,0,0,.55);
-    pointer-events:none;
   }
   .flip-digit::after{
     left:0;
@@ -998,7 +973,6 @@
     height:auto;
     top:0;
     bottom:0;
-    z-index:4;
     transform:none;
     border-radius:inherit;
     background:
@@ -1007,15 +981,10 @@
         transparent 8%,
         transparent 92%,
         rgba(0,0,0,.16) 100%);
-    pointer-events:none;
   }
   .flip-colon{
-    flex:0 0 auto;
     padding:0 clamp(0px, .25vw, 3px);
     font-size:clamp(25px, 5.5vw, 46px);
-    font-weight:500;
-    line-height:1;
-    color:rgba(169,196,184,.78);
     text-shadow:0 0 14px rgba(116,217,159,.12);
     transform:translateY(-2%);
   }
@@ -1027,11 +996,8 @@
   }
   @media (max-width:430px){
     .focus-content{
-      width:96vw;
-      padding:18px 12px;
       border-radius:19px;
     }
-    .flip-clock{ gap:3px; }
     .flip-digit{
       flex-basis:clamp(31px, 10.8vw, 43px);
       width:clamp(31px, 10.8vw, 43px);
@@ -1300,12 +1266,8 @@
     right:clamp(14px, 2.4vw, 24px);
     left:auto;
     bottom:auto;
-    z-index:40;
-    width:36px;
-    height:36px;
     display:grid;
     place-items:center;
-    border-radius:50%;
     background:rgba(8,23,19,.72);
     border:1px solid rgba(255,255,255,.12);
     backdrop-filter:blur(10px);
@@ -1616,25 +1578,20 @@
   /* Takvim çalışma rengi açıklaması artık ortak .app-tooltip katmanını kullanır. */
 
 /* --- Haftalık takvim --- */
-  .cal-week-view{ margin-top:7px; }
   .cal-week-scroll{
     width:100%;
-    max-height:620px;
-    overflow:auto;
     border:1px solid rgba(255,255,255,.07);
-    border-radius:12px;
     background:rgba(255,255,255,.018);
     scrollbar-width:thin;
     scrollbar-color:rgba(116,217,159,.25) transparent;
   }
-  .cal-week-surface{ min-width:680px; position:relative; }
+  .cal-week-surface{ position:relative; }
   .cal-week-head{
     display:grid;
     grid-template-columns:54px repeat(7,minmax(0,1fr));
     position:sticky;
     top:0;
     z-index:20;
-    background:rgba(8,23,19,.96);
     backdrop-filter:blur(10px);
     border-bottom:1px solid rgba(255,255,255,.08);
   }
@@ -1644,17 +1601,14 @@
     border-right:1px solid rgba(255,255,255,.06);
     background:transparent;
     color:var(--paper-dim);
-    padding:8px 3px 7px;
-    min-height:48px;
     cursor:pointer;
     display:flex;
     flex-direction:column;
     align-items:center;
     justify-content:center;
-    gap:2px;
   }
-  .cal-week-day-head span{ font-size:9px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); }
-  .cal-week-day-head b{ font-family:'Fraunces',serif; font-size:15px; color:var(--paper); }
+  .cal-week-day-head span{ text-transform:uppercase; color:var(--muted); }
+  .cal-week-day-head b{ font-family:'Fraunces',serif; }
   .cal-week-day-head.today b{ color:var(--gold); }
   .cal-week-day-head.selected{ background:rgba(116,217,159,.09); }
   .cal-week-day-head.selected b{ color:var(--moss-bright); }
@@ -1662,41 +1616,28 @@
     display:grid;
     grid-template-columns:54px repeat(7,minmax(0,1fr));
     position:sticky;
-    top:48px;
     z-index:18;
-    min-height:45px;
-    background:rgba(10,28,23,.95);
     border-bottom:1px solid rgba(255,255,255,.08);
   }
   .cal-week-all-label{
     display:flex;
-    align-items:center;
-    justify-content:center;
     border-right:1px solid rgba(255,255,255,.06);
     color:var(--muted);
-    font-size:8.5px;
     font-family:'IBM Plex Mono',monospace;
   }
   .cal-week-all-cell{
     min-width:0;
-    padding:4px 3px;
     border-right:1px solid rgba(255,255,255,.055);
     display:flex;
     flex-direction:column;
-    gap:2px;
     cursor:pointer;
   }
-  .cal-week-all-cell.selected{ background:rgba(116,217,159,.055); }
   .cal-week-all-chip{
     display:block;
     width:100%;
     border:1px solid color-mix(in srgb,var(--week-color) 30%,transparent);
-    border-left:3px solid var(--week-color);
-    border-radius:5px;
-    padding:2px 4px;
     background:color-mix(in srgb,var(--week-color) 11%,rgba(255,255,255,.02));
     color:color-mix(in srgb,var(--week-color) 80%,var(--paper));
-    font-size:7.5px;
     font-weight:700;
     text-align:left;
     overflow:hidden;
@@ -1704,47 +1645,32 @@
     white-space:nowrap;
     cursor:pointer;
   }
-  .cal-week-more{ font-size:7px; color:var(--muted); padding-left:3px; }
+  .cal-week-more{ color:var(--muted); padding-left:3px; }
   .cal-week-body{ display:grid; grid-template-columns:54px 1fr; align-items:start; }
   .cal-week-time-col{ position:relative; }
   .cal-week-hour-label{
-    height:48px;
     border-bottom:1px solid rgba(255,255,255,.055);
     border-right:1px solid rgba(255,255,255,.06);
     color:var(--muted);
     font-family:'IBM Plex Mono',monospace;
-    font-size:8px;
-    padding:4px 5px 0 0;
     text-align:right;
     box-sizing:border-box;
   }
-  .cal-week-days{ display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); }
-  .cal-week-day-column{ position:relative; min-height:1152px; border-right:1px solid rgba(255,255,255,.055); }
+  .cal-week-days{ display:grid; }
+  .cal-week-day-column{ position:relative; border-right:1px solid rgba(255,255,255,.055); }
   .cal-week-day-column.today{ background:rgba(255,183,3,.018); }
   .cal-week-day-column.selected{ background:rgba(116,217,159,.025); }
   .cal-week-hour-slot{
-    height:48px;
     box-sizing:border-box;
     border-bottom:1px solid rgba(255,255,255,.055);
     cursor:pointer;
     transition:background .12s ease;
   }
-  .cal-week-hour-slot:hover{ background:rgba(116,217,159,.055); }
   .cal-week-timed-item{
     position:absolute;
-    left:3px;
-    right:3px;
-    min-height:20px;
     overflow:hidden;
     border:1px solid color-mix(in srgb,var(--week-color) 42%,transparent);
-    border-left:3px solid var(--week-color);
-    border-radius:6px;
-    padding:3px 4px;
     background:color-mix(in srgb,var(--week-color) 17%,rgba(8,23,19,.90));
-    color:var(--paper);
-    font-size:7.7px;
-    font-weight:700;
-    line-height:1.25;
     text-align:left;
     box-shadow:0 4px 10px rgba(0,0,0,.18);
     cursor:pointer;
@@ -1753,16 +1679,9 @@
     display:block;
     font-family:'IBM Plex Mono',monospace;
     color:var(--week-color);
-    font-size:7px;
-    margin-bottom:1px;
   }
   .cal-week-timed-item:hover{
-    filter:brightness(1.12);
     z-index:50 !important;
-  }
-  @media(max-width:699px){
-    .cal-week-scroll{ max-height:560px; }
-    .cal-week-surface{ min-width:650px; }
   }
 
 
@@ -1881,7 +1800,6 @@
     grid-template-columns:62px 1fr;
   }
   .cal-week-hour-label{
-    height:48px;
     padding:0 8px 0 0;
     transform:translateY(-5px);
     border-bottom:1px solid rgba(255,255,255,.04);
@@ -1896,7 +1814,6 @@
     grid-template-columns:repeat(7,minmax(0,1fr));
   }
   .cal-week-day-column{
-    min-height:1152px;
     border-right:1px solid rgba(255,255,255,.045);
     background:transparent;
   }
@@ -1907,7 +1824,6 @@
     background:rgba(116,217,159,.012);
   }
   .cal-week-hour-slot{
-    height:48px;
     border-bottom:1px solid rgba(255,255,255,.045);
     position:relative;
   }
@@ -2043,7 +1959,6 @@
     color:#ef5354;
     transform:scale(1.05);
   }
-  .session-card:not(.current) .session-head{ padding-right:30px; }
 
   .session-subject-row{
     display:flex;
@@ -2172,8 +2087,7 @@
     cursor:pointer;
   }
   .distract-category-panel button:hover{ border-color:rgba(255,255,255,.18); color:var(--paper); }
-  .distract-category-summary{
-    display:flex; gap:5px; flex-wrap:wrap; margin:-2px 0 10px;
+  .distract-category-summary{ margin:-2px 0 10px;
     font-size:8.5px; color:var(--muted);
   }
   .distract-category-summary span{
@@ -2297,7 +2211,6 @@
   .cal-event-repeat-days{margin-top:6px}
 
   .cal-add-dates-row .cal-time-input{min-width:0}
-  .cal-week-timed-item{box-sizing:border-box}
 
   .undo-toast{
     position:fixed;
@@ -2393,18 +2306,16 @@
     font-size:10px;font-weight:650;letter-spacing:.02em
   }
   .focus-content{
-    width:min(430px,calc(100vw - 36px));max-width:430px;gap:0;padding:26px 18px 20px;
+    width:min(430px,calc(100vw - 36px));
   }
   .focus-session-label{
-    color:var(--muted);font-size:9px;text-transform:uppercase;letter-spacing:.11em;
+    color:var(--muted);text-transform:uppercase;letter-spacing:.11em;
     margin-bottom:6px;text-align:center
   }
-  .focus-subject{
-    font-family:'Fraunces',serif;font-size:22px;font-weight:700;color:var(--paper);
-    text-align:center;line-height:1.2;margin-bottom:22px;max-width:100%;overflow-wrap:anywhere
+  .focus-subject{font-size:22px;max-width:100%;overflow-wrap:anywhere
   }
   .focus-current-card{
-    width:100%;padding:12px 14px;border-radius:13px;
+    width:100%;border-radius:13px;
     background:rgba(116,217,159,.07);border:1px solid rgba(116,217,159,.16);
     margin-bottom:25px;text-align:left
   }
@@ -2417,25 +2328,22 @@
   .focus-task{
     min-height:0;text-align:left;font-size:14px;line-height:1.45;color:var(--paper);font-weight:650
   }
-  .focus-label{margin:0 0 3px;font-size:8.5px;letter-spacing:.11em}
-  .focus-content .flip-clock{margin:8px 0 16px}
-  .focus-content .flip-digit{width:43px;height:50px}
-  .focus-content .flip-digit span{font-size:35px}
+  .focus-label{margin:0 0 3px;letter-spacing:.11em}
   .focus-target-wrap{width:100%;margin:0 0 11px}
   .focus-target-wrap.no-target{display:none}
   .focus-target-row{
     display:flex;align-items:center;justify-content:space-between;gap:10px;
-    font-family:'IBM Plex Mono',monospace;font-size:9px;color:var(--paper-dim);margin-bottom:5px
+    font-family:'IBM Plex Mono',monospace
   }
   .focus-target-row span:last-child{color:var(--moss-bright);font-weight:700}
-  .focus-target-bar{height:5px;background:rgba(255,255,255,.07);border-radius:99px;overflow:hidden}
+  .focus-target-bar{border-radius:99px;overflow:hidden}
   .focus-target-fill{
     height:100%;width:0;background:linear-gradient(90deg,var(--moss),var(--moss-bright));
     border-radius:99px;transition:width .35s ease
   }
   .focus-target-fill.reached{background:linear-gradient(90deg,var(--gold),var(--amber))}
   .focus-state{
-    min-height:16px;margin:0 0 20px;font-style:normal;font-size:10px;color:var(--muted);
+    min-height:16px;margin:0 0 20px;font-style:normal;color:var(--muted);
     text-align:center
   }
   .focus-actions{display:grid;grid-template-columns:1fr 1fr;gap:8px;width:100%}
@@ -2445,15 +2353,13 @@
   @media(max-width:480px){
     .focus-content{padding-left:20px;padding-right:20px}
     .focus-subject{font-size:20px}
-    .focus-content .flip-digit{width:38px;height:46px}
-    .focus-content .flip-digit span{font-size:32px}
   }
 
   /* Focus Mode: daha büyük flip clock */
   .focus-content .flip-clock{gap:5px;margin:12px 0 22px}
   .focus-content .flip-digit{width:56px;height:66px}
   .focus-content .flip-digit span{font-size:45px;border-radius:8px}
-  .focus-content .flip-colon{font-size:38px;padding:0 2px}
+  .focus-content .flip-colon{font-size:38px}
   @media(max-width:480px){
     .focus-content .flip-digit{width:48px;height:58px}
     .focus-content .flip-digit span{font-size:40px}
@@ -2468,7 +2374,7 @@
   #panel-work .work-button-row{order:4;margin-top:2px}
   #panel-work .current-task{order:5}
   #panel-work .status-line{order:6;font-size:10px;color:var(--muted);min-height:13px}
-  #panel-work .daily-score-row{order:7;margin:3px 0 0;padding:7px 10px;border-radius:9px}
+  #panel-work .daily-score-row{order:7}
   #panel-work .daily-score-detail{order:8}
   #panel-work .work-history-shell{order:9;margin-top:1px}
   #panel-work .ring-timer{font-size:29px}
@@ -2495,11 +2401,11 @@
   /* === Günlük skor hover açıklaması v27 === */
   #panel-work .daily-score-hover-wrap{order:7;position:relative;margin-top:3px}
   #panel-work .daily-score-row{
-    order:initial;margin:0;padding:7px 10px;border-radius:9px;
-    font-family:'IBM Plex Sans',sans-serif;font-size:11px;font-weight:500;
+    order:initial;margin:0;
+    font-family:'IBM Plex Sans',sans-serif;
     letter-spacing:0;color:var(--paper-dim);outline:none
   }
-  #panel-work .daily-score-row > span{color:var(--paper-dim);font-weight:500}
+  #panel-work .daily-score-row > span{color:var(--paper-dim)}
   #panel-work .daily-score-row #dailyScoreValue{
     color:var(--gold);font-family:'IBM Plex Mono',monospace;font-weight:700
   }
@@ -2612,7 +2518,6 @@
     display:grid !important;
     grid-template-columns:minmax(0,1fr) !important;
     width:100% !important;
-    gap:8px !important;
   }
   #summaryPrintArea .weekly-review-card{
     min-height:0 !important;
@@ -2792,9 +2697,7 @@
     cursor:pointer;white-space:nowrap;transform:translateY(1px)
   }
   .task-folder-tab:hover{color:var(--paper);background:rgba(255,255,255,.025)}
-  .task-folder-tab.active{
-    color:var(--paper);background:var(--bg-panel);
-    border-color:rgba(255,255,255,.08);box-shadow:0 -4px 12px rgba(0,0,0,.08);
+  .task-folder-tab.active{background:var(--bg-panel);box-shadow:0 -4px 12px rgba(0,0,0,.08);
     z-index:2
   }
   .folder-tab-dot{
@@ -2846,7 +2749,6 @@
   }
   .task-create-panel{
     display:none;
-    margin-bottom:10px;
   }
   .task-create-panel.show{display:block}
 
@@ -2913,7 +2815,6 @@
   /* === v33: etiket rengi vurgusu + toolbar yerleşimi + tamamlanan başlık aksiyonu === */
   .task-toolbar-icons{
     display:flex;
-    align-items:center;
     gap:5px;
     padding-bottom:4px;
     flex:0 0 auto;
@@ -3015,13 +2916,11 @@
   /* === v46: Focus Mode saat merkezli hiyerarşi === */
   .focus-content{
     width:min(96vw,900px);
-    max-width:900px;
     padding:clamp(18px,3vh,34px) clamp(14px,3vw,30px);
     gap:clamp(8px,1.4vh,16px);
   }
   .focus-session-label{
     font-size:clamp(9px,1.2vw,11px);
-    opacity:.72;
   }
   .focus-subject{
     font-size:clamp(17px,2.4vw,25px);
@@ -3035,12 +2934,8 @@
   .focus-label{
     font-size:clamp(10px,1.25vw,12px);
     margin-top:2px;
-    opacity:.7;
   }
   .flip-clock{
-    width:100%;
-    max-width:860px;
-    justify-content:center;
     gap:clamp(5px,1vw,12px);
     margin:clamp(4px,1vh,10px) auto clamp(8px,1.5vh,16px);
   }
@@ -3062,10 +2957,6 @@
   }
   .focus-state{
     font-size:clamp(10px,1.3vw,12px);
-    opacity:.76;
-  }
-  .focus-actions{
-    margin-top:2px;
   }
   .focus-content #focusPauseBtn,
   .focus-content .focus-finish-btn{
@@ -3077,17 +2968,11 @@
   .flip-digit{
     height:clamp(96px,18vw,190px);
   }
-  .flip-digit span{
-    line-height:1;
-  }
 
   @media (max-width:430px){
     .focus-content{
-      width:98vw;
-      padding:16px 8px;
       gap:7px;
     }
-    .flip-clock{ gap:3px; }
     .flip-digit{
       flex-basis:clamp(42px,14vw,58px);
       width:clamp(42px,14vw,58px);
@@ -3105,7 +2990,6 @@
     align-items:center;
     justify-content:center;
     width:100%;
-    max-width:820px;
     gap:clamp(5px,.9vw,10px);
     margin:clamp(6px,1vh,12px) auto clamp(10px,1.6vh,18px);
   }
@@ -3178,7 +3062,7 @@
     transform:translateY(-2px);
   }
   @media(max-width:430px){
-    .flip-clock{gap:3px;max-width:100%}
+    .flip-clock{max-width:100%}
     .flip-digit{
       flex-basis:clamp(43px,13.5vw,56px);
       width:clamp(43px,13.5vw,56px);
@@ -3191,7 +3075,6 @@
     .flip-digit::after{border-radius:10px}
     .flip-colon{
       font-size:clamp(29px,7.5vw,37px);
-      padding:0;
     }
   }
 
@@ -3316,21 +3199,20 @@
   /* === v59: Focus Mode'da flip-clock ana odak === */
   .focus-content{
     width:min(98vw,1040px);
-    max-width:1040px;
     gap:clamp(5px,1vh,11px);
     padding:clamp(12px,2.4vh,24px) clamp(8px,2vw,20px);
     border-color:rgba(116,217,159,.07);
     background:radial-gradient(circle at 50% 36%, rgba(116,217,159,.065), transparent 60%);
   }
   .focus-session-label{font-size:9px;opacity:.52}
-  .focus-subject{font-size:clamp(14px,1.8vw,19px);opacity:.82}
+  .focus-subject{font-size:clamp(14px,1.8vw,19px)}
   .focus-current-card{
     transform:scale(.90);
     margin:-3px 0;
     opacity:.83;
   }
   .focus-label{font-size:9px;opacity:.55}
-  .focus-target-wrap{transform:scale(.92);opacity:.82}
+  .focus-target-wrap{transform:scale(.92)}
   .focus-state{font-size:10px;opacity:.58}
   .flip-clock{
     max-width:1000px;
@@ -4405,14 +4287,12 @@
   border:1px solid rgba(255,255,255,.09);
   background:rgba(255,255,255,.025);
   border-radius:12px;
-  min-height:68px;
   color:var(--paper);
   cursor:pointer;
   display:flex;
   flex-direction:column;
   align-items:center;
   justify-content:center;
-  gap:4px;
   transition:.15s ease;
 }
 .session-rating-option:hover,
@@ -4423,7 +4303,6 @@
 }
 .session-rating-number{
   font-family:'IBM Plex Mono',monospace;
-  font-size:12px;
   font-weight:700;
 }
 
@@ -4449,7 +4328,7 @@
   .analytics-stat-grid .stat-card{ padding:10px; }
   .duration-profile-grid{ grid-template-columns:1fr 1fr; }
   .session-rating-scale{ gap:4px; }
-  .session-rating-option{ min-height:60px; padding:5px 2px; }
+  .session-rating-option{ padding:5px 2px; }
 
 }
 
