@@ -58,13 +58,14 @@ Domain modules must not depend on DOM rendering or page-specific UI.
 
 `app-main.js` may compose modules and provide UI callbacks, but timer/state/session modules should remain testable without the page DOM.
 
-## Persistence source of truth
+## Persistence and recovery
 
-- Session duration is derived from `workIntervals`.
-- `localStorage` is the primary local snapshot.
-- IndexedDB is a recovery mirror.
-- The previous local snapshot is preserved as backup before primary replacement.
-- Cloud merge uses record timestamps and tombstones.
+- IndexedDB is the primary local snapshot store. A small LocalStorage cache (up to 1,000,000 characters per state snapshot) and emergency copies may still be maintained; their success is not the durable-write acknowledgement.
+- Local snapshots, recovery keys and cloud sync metadata are scoped by account or guest. Legacy V97 snapshots with no verified owner stay in a separate recovery area until explicitly imported into the correct account.
+- The recovery store compares the last known payload and writes within a single IndexedDB transaction. A stale tab saves its candidate as a separate conflict copy rather than replacing the primary. BroadcastChannel informs other tabs of committed changes.
+- StateWriter acknowledges a durable save only after the IndexedDB transaction completes. Failed writes are surfaced and block unsafe synchronization. A browser/process crash before commit can still lose in-memory work.
+- Recovery points include seven rotating daily slots plus pre-operation and conflict snapshots. They are device-local, not independent backups; exported JSON and verified cloud copies remain important.
+- Work duration is derived from recorded `workIntervals` where available. Legacy daily totals are retained where detailed records are incomplete. Explicit timing edits and deletion tombstones are distinguished from unexplained data loss. Badges and collection items are deduplicated by stable keys.
 
 ## Architecture freeze
 
@@ -78,9 +79,17 @@ Further module extraction should happen only when a concrete feature or reliabil
 
 The next phase is product/UX work, starting with the Task → Focus productivity loop and rule-based insights.
 
-## Change log organization
+## Repository organization
 
-Version change notes are stored under `changes/` to keep the project root clean.
+```text
+scripts/
+├── build-app.js
+├── module-manifest.js
+├── checks/      # automated regression and release checks
+└── fixtures/    # shared test doubles (not production code)
+```
+
+`npm run check` is the release gate. `npm run safety:check` runs the three safety suites (storage, data integrity, server sync) through one entry point, `scripts/checks/check-safety.js`. Each suite has its own process so browser/IndexedDB and server mocks cannot leak across tests. The syntax check traverses nested script directories. Node.js 22+ is required; Chromium is required for browser checks. Local change notes, deployment notes and test-output files are not part of the published source tree.
 
 ## View layer rule
 
@@ -114,13 +123,20 @@ The composition layer supplies UI callbacks; reliability modules own determinist
 
 ## Cloud synchronization boundary
 
-`sync-controller.js` owns synchronization decisions: initial merge/adoption, remote-newer handling, dirty-local pushes, 409 conflict recovery and destructive-replacement confirmation.
+`sync-controller.js` owns sync decisions: initial merge/adoption, remote-newer handling, dirty-local pushes, 409 conflict recovery and destructive-replacement protection. `cloud-sync.js` owns transport, custom account/session authentication, device management, status rendering and scoped sync metadata. The Edge Function `supabase/functions/app-api/index.ts` independently authenticates and authorizes requests; account identifiers from the request body do not authorize database access.
 
-`cloud-sync.js` now owns transport/account/UI concerns around that controller: authentication, API calls, device management, status rendering and persistence of sync metadata.
+- API protocol 982 and state schema 49. Update the Edge Function and frontend together; older clients are blocked from incompatible sync writes.
+- `sync-meta` allows an unchanged cloud revision to be checked without downloading the full snapshot. A normal successful push returns metadata rather than the entire state.
+- Before updating an existing row, the server reads its current state and checks for unexplained loss of sessions, closed work intervals, daily totals, tasks, events, badges and collection items. The update remains conditional on the authenticated account and expected revision. A rejected candidate yields a protected conflict (409) instead of a destructive write.
+- The controller may merge the two copies and retry. Unresolvable conflicts remain protected and dirty; it must not advance the base revision or replace local data silently. Local changes made during an in-flight request must be preserved.
+- Full server-side state checks increase DB-to-Edge traffic on existing-record writes; observe actual Supabase usage after deployment.
+- Cloud synchronization is not an independent versioned backup. Keep JSON exports and review recovery conflicts instead of forcing a write.
 
-Critical invariant: when the user chooses to keep this device's data after a destructive-sync warning, the local state remains dirty and the base revision is not advanced. This prevents a protected local state from being silently marked as synchronized.
+`npm run sync:check`, `npm run deployment:check` and `npm run safety:check` verify these contracts with isolated fixtures.
 
-`npm run sync:check` verifies the controller decision matrix. `npm run deployment:check` verifies production script ordering, asset-version alignment and the protected-local integration contract.
+## Security boundary
+
+The repository is public; client-side code and the publishable key are not secrets. Service-role credentials and `APP_ADMIN_SECRET` belong only in Supabase's server-side secret configuration. The API validates session ownership, request size and state structure, uses account-level rate limits (migration `004_v98_safety.sql`) and restricts browser origins. HTML escaping, CSP and no-store API responses provide additional protection. CORS is not authentication. Production tables should use RLS and deny direct client grants when the Edge Function is the only data path. Never commit real credentials, personal backups, data dumps or recovery files. Existing custom login and admin authentication are retained.
 
 ## Composition boundary
 
@@ -128,32 +144,11 @@ Critical invariant: when the user chooses to keep this device's data after a des
 
 `app-main.js` remains the browser composition root, but cross-feature lifecycle policy should move into small injected coordinators rather than accumulating inline promise chains and render fan-out.
 
-## Browser regression gate
+## Browser regression gate and test limitations
 
-`npm run browser:check` launches real headless Chromium and executes the generated production `app.js`, cloud config and cloud sync code against the real Chromium DOM.
+`npm run browser:check`, `npm run admin:browser` and `npm run telemetry:browser` execute production JavaScript in headless Chromium using Chrome DevTools Protocol. The application DOM and interactions are real; browser storage and API calls are simulated with isolated fixtures. These checks do not certify native IndexedDB durability, service-worker registration, live network transport or production Supabase configuration. Those require a separate test-account deployment smoke test before importing real data.
 
-Because the current execution environment applies a managed policy that blocks localhost and `file://` navigation, the gate uses Chromium DevTools Protocol `Page.setDocumentContent` on `about:blank`, injects an in-memory Storage implementation, then executes the exact generated production JavaScript. It performs actual DOM clicks for task creation/completion and timer start/pause/resume/finish.
-
-This is a genuine browser DOM/runtime regression test, but it does not validate service-worker registration, network transport or native browser localStorage persistence. Those remain covered separately by deployment, state-persistence and sync tests.
-
-
-The browser regression gate also validates that mutations travel through the real application persistence path by checking the serialized primary state after task/session actions. The Storage object is memory-backed only to bypass the execution environment's navigation policy; StateWriter and StatePersistence are the production implementations.
-
-## Module manifest invariant
-
-`scripts/module-manifest.js` is the single source of truth for module files and bundle order. `npm run modules:check` rejects unlisted files, missing files, duplicate entries, root-level module JavaScript and bundle-order drift. Historical `changes/Vxx-CHANGES.txt` files retain the paths that were correct for their releases and are intentionally not rewritten.
-
-The Chromium gate uses Chrome-assigned remote-debugging ports via `DevToolsActivePort`, avoiding fixed-port collisions and making the release gate deterministic across repeated runs.
-
-The Chromium runner normalizes page WebSocket endpoints to `127.0.0.1` and retries CDP attachment, avoiding localhost IPv4/IPv6 races during headless startup.
-
-The headless Chromium gate explicitly binds CDP to `127.0.0.1` and enables the DevTools WebSocket origin required by modern Chromium (`--remote-allow-origins=*`).
-
-
-The Chromium release gate discovers Chrome's assigned debugging port from `DevToolsActivePort`, connects to the browser-level DevTools websocket on `127.0.0.1`, and attaches to the page using flattened `Target.attachToTarget`. This avoids fixed-port collisions and page-websocket startup races while preserving a real Chromium DOM/runtime test.
-
-The CDP WebSocket client is readyState-aware and creates its open promise during construction, so fast loopback connections cannot lose the `open` event.
-
+The runner uses a Chrome-assigned debugging port, browser-level DevTools websocket and flattened page attachment to avoid fixed-port collisions. `scripts/module-manifest.js` remains the only source of truth for module files and bundle order. `npm run modules:check` rejects missing, duplicate or unlisted modules and bundle-order drift.
 
 ## Task → Focus integration
 
@@ -195,7 +190,7 @@ Session rating changes update `session.updatedAt`, so existing record-level clou
 
 ## Product telemetry & admin analytics (v95)
 
-Product telemetry is opt-out and is collected only for users who are signed into a cloud account. Anonymous-device fingerprinting is not used. The local `ProductivityProductTelemetry` module accepts only a fixed event taxonomy and strips arbitrary properties before dispatch. `cloud-sync.js` batches accepted events only while an authenticated cloud session exists.
+Product telemetry is opt-out and is collected only for users who are signed into a cloud account. Anonymous-device fingerprinting is not used. The local `ProductivityProductTelemetry` module accepts only a fixed event taxonomy and strips arbitrary properties before dispatch. `cloud-sync.js` batches accepted events only while an authenticated cloud session exists and keeps a bounded, account-scoped pending queue in LocalStorage on a best-effort basis.
 
 The Edge Function independently validates the event name, event UUID, timestamp and per-event property whitelist before inserting into `app_telemetry_events`. Task text, subject names, notes, calendar titles and other free-form study content are not accepted by the telemetry schema. The telemetry table has RLS enabled and intentionally has no anon/client policies; reads and writes happen through the Edge Function service role.
 
