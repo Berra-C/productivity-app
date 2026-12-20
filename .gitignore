@@ -1,0 +1,20 @@
+.env
+.env.*
+!.env.example
+node_modules/
+*.log
+backups/
+exports/
+secrets/
+*recovery*.json
+*.pem
+*.key
+*.dump
+*.sql.bak
+.DS_Store
+
+# Local release notes and generated reports
+/changes/
+/V*-KURULUM.md
+/V*-TEST-SONUCLARI.txt
+*.zip
