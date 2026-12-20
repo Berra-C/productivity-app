@@ -56,7 +56,7 @@
             sessionId:session?.id,
             subject:session?.subject && session.subject!=='Genel'
               ? session.subject
-              : (session?.name||'Ã‡alÄ±ÅŸma'),
+              : (session?.name||'Çalışma'),
             start,
             end,
             startMin:(start-bounds.start)/60000,
