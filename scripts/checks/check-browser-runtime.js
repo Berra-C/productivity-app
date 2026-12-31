@@ -3,7 +3,7 @@ const path=require('path');
 const os=require('os');
 const {spawn}=require('child_process');
 
-const root=path.resolve(__dirname, '../..');
+const root=path.resolve(__dirname,'..');
 
 function chromiumBinary(){
   const candidates=[
@@ -358,7 +358,25 @@ function browserStubs(){
     });
 
     await cdp.evaluate(browserStubs());
-    await cdp.evaluate(`(${require('../fixtures/test-indexeddb-fixture').installTestIndexedDB.toString()})(window)`);
+    await cdp.evaluate(`(${require('./test-indexeddb-fixture').installTestIndexedDB.toString()})(window)`);
+
+    // Real Chromium DOM, deterministic stand-in for the OS-managed PiP window.
+    // Native always-on-top and OS focus behavior require a headed desktop test.
+    await cdp.evaluate(`(()=>{
+      Object.defineProperty(window,'isSecureContext',{configurable:true,value:true});
+      const api={window:null,opens:0,async requestWindow(options){
+        this.opens++;
+        const frame=document.createElement('iframe');frame.hidden=true;document.body.append(frame);
+        const target=new EventTarget();const fake={document:frame.contentDocument,closed:false,options,
+          addEventListener:target.addEventListener.bind(target),
+          setInterval:window.setInterval.bind(window),clearInterval:window.clearInterval.bind(window),
+          resizeTo(w,h){this.options={width:w,height:h};},
+          close(){if(this.closed)return;this.closed=true;api.window=null;target.dispatchEvent(new Event('pagehide'));frame.remove();}
+        };this.window=fake;return fake;
+      }};
+      Object.defineProperty(window,'documentPictureInPicture',{configurable:true,value:api});
+      return true;
+    })()`);
 
     const productionScripts=[
       'assets/js/app.js',
@@ -525,6 +543,60 @@ function browserStubs(){
       throw new Error('active session id missing');
     }
 
+    // Floating Timer: auto start, live view, control the same session, return/close.
+    await waitFor(()=>cdp.evaluate(`Boolean(documentPictureInPicture.window?.document.querySelector('.clock')?.dataset.value)`));
+    await cdp.evaluate(`(()=>{
+      const api=documentPictureInPicture, d=api.window.document;
+      if(api.opens!==1||api.window.options.width!==240||!d.querySelector('.name').textContent||d.querySelector('.goal').hidden)throw Error('Floating Timer initial view');
+      if(!/^\\d{2}:\\d{2}:\\d{2}$/.test(d.querySelector('.clock').dataset.value))throw Error('Floating Timer clock format');
+      d.querySelector('[data-action="toggle"]').click();
+      const st=window.__APP_CLOUD_BRIDGE__.exportState();
+      if(st.isWorking||st.activeSessionId!==${JSON.stringify(activeSessionId)})throw Error('PiP pause changed session identity');
+      d.querySelector('[data-action="toggle"]').click();
+      if(!window.__APP_CLOUD_BRIDGE__.exportState().isWorking)throw Error('PiP resume failed');
+      d.querySelector('[data-action="finish"]').click();
+      if(d.querySelector('.confirm').hidden||!window.__APP_CLOUD_BRIDGE__.exportState().isWorking)throw Error('PiP finish must request confirmation');
+      d.querySelector('[data-action="cancel"]').click();
+      if(d.querySelector('.goal').textContent.includes('Günlük hedef'))throw Error('Visible goal title must be removed');
+      if(d.querySelector('.track').nextElementSibling!==d.querySelector('.goal-value'))throw Error('Goal value must follow track');
+      for(const key of ['settings','return','toggle','finish']){
+        const btn=d.querySelector('[data-action="'+key+'"]');
+        const css=d.defaultView.getComputedStyle(btn);
+        if(css.borderTopWidth!=='0px'||css.backgroundColor!=='rgba(0, 0, 0, 0)'||!btn.querySelector('svg'))throw Error('PiP icon style '+key);
+      }
+      if(!d.querySelector('.header [data-action="settings"]')||!d.querySelector('.header [data-action="return"]'))throw Error('PiP corner icons');
+      d.querySelector('[data-action="settings"]').click();
+      const secs=d.querySelector('[data-mini-pref="seconds"]');secs.checked=false;secs.dispatchEvent(new Event('change'));
+      if(d.querySelector('.clock').dataset.value.split(':').length!==2||document.querySelector('[data-floating-pref="seconds"]').checked)throw Error('PiP hide seconds');
+      const goalValue=d.querySelector('[data-mini-pref="goalValue"]');goalValue.checked=false;goalValue.dispatchEvent(new Event('change'));
+      if(!d.querySelector('.goal-value').hidden||d.querySelector('.goal').hidden||document.querySelector('[data-floating-pref="goalValue"]').checked)throw Error('PiP hide goal number only');
+      const range=d.querySelector('input[type="range"]');range.value='65';range.dispatchEvent(new Event('input',{bubbles:true}));
+      if(d.querySelector('#mini').style.getPropertyValue('--opacity')!=='0.65')throw Error('PiP opacity');
+      d.querySelector('[data-action="done"]').click();
+      const old=Object.getOwnPropertyDescriptor(document,'visibilityState');
+      Object.defineProperty(document,'visibilityState',{configurable:true,value:'hidden'});document.dispatchEvent(new Event('visibilitychange'));
+      if(!api.window)throw Error('PiP closed when leaving');
+      Object.defineProperty(document,'visibilityState',{configurable:true,value:'visible'});document.dispatchEvent(new Event('visibilitychange'));
+      if(old)Object.defineProperty(document,'visibilityState',old);else delete document.visibilityState;
+      if(api.window||!window.__APP_CLOUD_BRIDGE__.exportState().isWorking)throw Error('PiP return must close view only');
+      document.getElementById('floatingTimerBtn').click();return true;
+    })()`);
+    await waitFor(()=>cdp.evaluate(`Boolean(documentPictureInPicture.window?.document.querySelector('.clock'))`));
+    await cdp.evaluate(`(()=>{
+      const api=documentPictureInPicture;
+      if(api.window.document.querySelector('#mini').style.getPropertyValue('--opacity')!=='0.65')throw Error('PiP opacity not retained');
+      const d=api.window.document;
+      if(d.querySelector('.clock').dataset.value.split(':').length!==2||!d.querySelector('.goal-value').hidden)throw Error('PiP display preferences not retained');
+      for(const key of ['seconds','goalValue']){const pref=document.querySelector('[data-floating-pref="'+key+'"]');pref.checked=true;pref.dispatchEvent(new Event('change'));}
+      if(d.querySelector('.clock').dataset.value.split(':').length!==3||d.querySelector('.goal-value').hidden)throw Error('Main settings did not update PiP');
+      const closePref=document.querySelector('[data-floating-pref="closeOnReturn"]');closePref.checked=false;closePref.dispatchEvent(new Event('change'));
+      d.querySelector('[data-action="return"]').click();
+      if(api.window||!window.__APP_CLOUD_BRIDGE__.exportState().isWorking)throw Error('PiP arrow must close only mini window');
+      closePref.checked=true;closePref.dispatchEvent(new Event('change'));
+      document.getElementById('floatingTimerBtn').click();return true;
+    })()`);
+    await waitFor(()=>cdp.evaluate(`Boolean(documentPictureInPicture.window?.document.querySelector('.clock'))`));
+
     // working -> paused.
     await cdp.evaluate(
       `document.getElementById('workToggle').click()`
@@ -566,9 +638,12 @@ function browserStubs(){
       `)
     );
 
-    await cdp.evaluate(
-      `document.getElementById('workFinishBtn').click()`
-    );
+    await cdp.evaluate(`(()=>{
+      const d=documentPictureInPicture.window.document;
+      d.querySelector('[data-action="finish"]').click();
+      if(!window.__APP_CLOUD_BRIDGE__.exportState().activeSessionId)throw Error('PiP finish without confirmation');
+      d.querySelector('[data-action="yes"]').click();return true;
+    })()`);
 
     await waitFor(()=>
       cdp.evaluate(`
@@ -588,6 +663,13 @@ function browserStubs(){
         })()
       `)
     );
+
+    await cdp.evaluate(`(()=>{
+      if(documentPictureInPicture.window)throw Error('PiP remained open after finish');
+      const pref=document.querySelector('[data-floating-pref="auto"]');pref.checked=false;pref.dispatchEvent(new Event('change'));
+      return true;
+    })()`);
+    console.log('Floating Timer Chromium DOM checks passed (mock window, real app state)');
 
     const persistedAfterSession=await cdp.evaluate(`
       (async()=>{await window.__APP_CLOUD_BRIDGE__.flushLocal();return (await window.__TEST_STORAGE__.readIndexedDBSnapshot())?.payload;})()
