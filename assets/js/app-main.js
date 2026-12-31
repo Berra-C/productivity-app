@@ -3428,6 +3428,35 @@
     }
   });
 
+  // Device-local presentation only: reuse the existing timer and completion flow.
+  // Lazy setup avoids accessing state before startup/recovery has initialized it.
+  let floatingTimer=null;
+  function getFloatingTimer(){
+    if(!floatingTimer){
+      floatingTimer=window.ProductivityFloatingTimer.create({
+        storageKey:STORAGE_KEY+':floating-timer',
+        snapshot:()=>{
+          const session=data.activeSessionId ? findSession(data.activeSessionId) : null;
+          if(!session || isBreakActive()) return null;
+          const now=Date.now();
+          const started=Number(data.workStart);
+          const live=data.isWorking && !longSessionReviewPending && started>0 ? Math.max(0,Math.floor((now-started)/1000)) : 0;
+          const dayKey=todayKey();
+          const midnight=new Date(now);midnight.setHours(0,0,0,0);
+          const liveToday=live ? Math.min(live,Math.max(0,Math.floor((now-midnight.getTime())/1000))) : 0;
+          return {id:session.id,name:[session.name,session.subject].filter(Boolean).join(' · '),
+            seconds:Math.max(0,Number(session.duration)||0)+live,
+            todaySeconds:Math.max(0,Number(data.days[dayKey]?.workSeconds)||0)+liveToday,
+            goalSeconds:dayGoalMinutes(dayKey)*60,paused:!data.isWorking,
+            canControl:!longSessionReviewPending && !storageConflict && !storageFailed && !startupNeedsIDBRecovery && (!data.activeTimerOwnerId || data.activeTimerOwnerId===TAB_ID)};
+        },
+        pause:()=>pauseWorking(),resume:()=>resumeWorking(),finish:()=>endSession(),
+        notify:message=>showToast(message,true)
+      });
+    }
+    return floatingTimer;
+  }
+
   function renderWorkButtonRow(){
     el.workButtonRow.innerHTML=WorkControlsView.build({
       breakActive:isBreakActive(),
@@ -3436,6 +3465,7 @@
         data.activeSessionId && findSession(data.activeSessionId)
       )
     });
+    getFloatingTimer().refresh();
   }
 
   // Yeni bir oturum başlatır (sadece aktif/duraklatılmış oturum yokken çağrılır)
@@ -3448,6 +3478,7 @@
       linkedTaskText:seedTodoText
     });
     const newSession=result.session;
+    getFloatingTimer().onStart();
     trackProductEvent('focus_started',{
       linkedTask:Boolean(linkedTaskId),
       hasTarget:Number(targetMinutes)>0,
@@ -3712,6 +3743,7 @@
     const beforeBadges=getUnlockedBadgeMap();
     const beforeLevel=getLevelInfo().level;
     const result=timerController.finish();
+    getFloatingTimer().close();
     const completedTrees=[...(result.completedList || [])];
     const linked=TaskFocusService.linkedTaskInfo(
       result.session,

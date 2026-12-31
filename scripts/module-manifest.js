@@ -38,6 +38,7 @@ const MODULE_SOURCES = Object.freeze([
   "assets/js/modules/gamification/collection-view.js",
   "assets/js/modules/sessions/session-view.js",
   "assets/js/modules/ui/focus-view.js",
+  "assets/js/modules/ui/floating-timer.js",
   "assets/js/modules/ui/work-controls-view.js",
   "assets/js/modules/ui/modal-service.js"
 ]);
